@@ -16,11 +16,12 @@
   const FETCH_TIMEOUT_MS = 10000;
   const PROBE_BATCH = 3;
   const MAX_PROBE_URLS = 8;
-  const DL_QPI = 3.35;
+  const DL_QPI = 3.4;
   const PL_QPI = 3.7;
+  const MIN_HONOR_UNITS = 15;
   const EPS = 1e-6;
 
-  const GRADE_OPTIONS_HTML = ["", "A", "B+", "B", "C+", "C", "D", "F"]
+  const GRADE_OPTIONS_HTML = ["", "A", "B+", "B", "C+", "C", "D", "F", "FD", "WP"]
     .map((value) => `<option value="${escAttr(value)}">${esc(value || "—")}</option>`)
     .join("");
 
@@ -45,18 +46,15 @@
   };
 
   const LATIN_HONORS = [
-    { id: "cum", label: "Cum Laude (3.35)", target: 3.35 },
-    { id: "magna", label: "Magna Cum Laude (3.60)", target: 3.6 },
-    { id: "summa", label: "Summa Cum Laude (3.80)", target: 3.8 },
+    { id: "cum", name: "Cum Laude", label: "Cum Laude (3.40)", target: 3.4 },
+    { id: "magna", name: "Magna Cum Laude", label: "Magna Cum Laude (3.60)", target: 3.6 },
+    { id: "summa", name: "Summa Cum Laude", label: "Summa Cum Laude (3.80)", target: 3.8 },
   ];
 
-  const TARGET_CARDS = [
-    { title: "Dean's List (Cum.) (3.35)", qpi: 3.35 },
-    { title: "President's List (Cum.) (3.70)", qpi: 3.7 },
-    { title: "Cum Laude (3.35)", qpi: 3.35 },
-    { title: "Magna Cum Laude (3.60)", qpi: 3.6 },
-    { title: "Summa Cum Laude (3.80)", qpi: 3.8 },
-  ];
+  const TARGET_CARDS = LATIN_HONORS.map((h) => ({ title: h.label, qpi: h.target }));
+
+  const VALID_GRADES = new Set([...Object.keys(GRADE_POINTS), "WP"]);
+  const isFailGrade = (g) => g === "F" || g === "FD";
 
   const ORDINAL_TOKENS = [
     /^(1st|first|1|i)$/,
@@ -101,18 +99,34 @@
 
   let activeCurrentTerm = null;
 
-  function isDefaultNonQpi(code, title) {
-    const text = `${code} ${title}`.toUpperCase();
-    if (/\b(?:PATHFIT|PATH\s*FIT|PE)\b|PHYSICAL EDUC/.test(text) && !/\b(?:NSTP|ASF|FYSF)\b/.test(text)) {
-      return false;
-    }
-    return /\b(?:NSTP|ASF|FYSF|FYD|SYD|ROTC|CWTS|LTS)\b|NATIONAL SERVICE TRAINING|STUDENT FORMATION/.test(text);
+  function isDefaultNonQpi(code) {
+    return /^(?:NSTP|ASF)/.test(clean(code).toUpperCase().replace(/[^A-Z0-9]/g, ""));
   }
 
   function normalizeLetterGrade(raw) {
     const g = clean(raw).replace(/\*+/g, "").toUpperCase();
-    if (!Object.hasOwn(GRADE_POINTS, g)) return "";
-    return g === "FD" ? "F" : g;
+    return VALID_GRADES.has(g) ? g : "";
+  }
+
+  function latinStanding(stats) {
+    if (stats.gradedUnits <= 0) return "—";
+    if (stats.hasFail) return "Disqualified (F/FD)";
+    for (const h of [...LATIN_HONORS].reverse()) {
+      if (stats.cumQpi + EPS >= h.target) return h.name;
+    }
+    return "No Latin Honors";
+  }
+
+  function describeSemStanding(st) {
+    if (st.semGradedUnits <= 0) return { text: "No QPI Grades", cls: "" };
+    if (st.semHasFail) return { text: "Disqualified due to F/FD", cls: "is-low" };
+    if (st.semQpi + EPS < DL_QPI) {
+      const short = Math.ceil((DL_QPI - st.semQpi) * 100 - 1e-9) / 100;
+      return { text: `${short.toFixed(2)} short of DL`, cls: st.semQpi < 2.0 ? "is-low" : "" };
+    }
+    if (st.semGradedUnits < MIN_HONOR_UNITS) return { text: "Under 15 graded units", cls: "" };
+    if (st.semQpi + EPS >= PL_QPI) return { text: "President's List", cls: "is-pl" };
+    return { text: "Dean's List", cls: "is-dl" };
   }
 
   const fmtUnits = (n) => (Number.isInteger(n) ? String(n) : String(Number(Number(n).toFixed(2))));
@@ -332,7 +346,7 @@
       code,
       title,
       units,
-      isQpi: typeof raw.isQpi === "boolean" ? raw.isQpi : !isDefaultNonQpi(code, title),
+      isQpi: raw.qpiOverride === true && typeof raw.isQpi === "boolean" ? raw.isQpi : !isDefaultNonQpi(code),
       qpiOverride: raw.qpiOverride === true,
       grade: originalGrade || normalizeLetterGrade(raw.grade),
       originalGrade,
@@ -928,20 +942,26 @@
     let gradedUnits = 0;
     let remainingUnits = 0;
     let activeTotalUnits = 0;
+    let hasFail = false;
 
     const semStats = semesters.map((sem) => {
       let semPoints = 0;
       let semGradedUnits = 0;
       let semTotalQpiUnits = 0;
+      let semHasFail = false;
 
       for (const subj of sem.subjects) {
-        if (!subj.isQpi) continue;
+        if (!subj.isQpi || subj.grade === "WP") continue;
 
         semTotalQpiUnits += subj.units;
         const pts = GRADE_POINTS[subj.grade];
         if (pts !== undefined) {
           semPoints += pts * subj.units;
           semGradedUnits += subj.units;
+          if (isFailGrade(subj.grade)) {
+            semHasFail = true;
+            if (sem.enabled) hasFail = true;
+          }
           if (sem.enabled) {
             gradedPoints += pts * subj.units;
             gradedUnits += subj.units;
@@ -956,6 +976,7 @@
       return {
         semGradedUnits,
         semTotalQpiUnits,
+        semHasFail,
         semQpi: semGradedUnits > 0 ? semPoints / semGradedUnits : 0,
       };
     });
@@ -965,6 +986,7 @@
       gradedUnits,
       remainingUnits,
       activeTotalUnits,
+      hasFail,
       cumQpi: gradedUnits > 0 ? gradedPoints / gradedUnits : 0,
       semStats,
     };
@@ -977,26 +999,32 @@
     let finalizedUnits = 0;
     let simPts = 0;
     let simUnits = 0;
+    let editableUnits = 0;
+    let lockedFail = false;
+    let simFail = false;
 
     sem.subjects.forEach((subj, jIdx) => {
-      if (!subj.isQpi) return;
+      if (!subj.isQpi || subj.grade === "WP") return;
       const pts = GRADE_POINTS[subj.grade];
 
       if (isSubjectLocked(sem, subj)) {
         if (pts !== undefined) {
           finalizedPts += pts * subj.units;
           finalizedUnits += subj.units;
+          if (isFailGrade(subj.grade)) lockedFail = true;
         }
         return;
       }
 
       const course = { semIdx: sIdx, subjIdx: jIdx, code: subj.code, units: subj.units };
       allEditable.push(course);
+      editableUnits += subj.units;
       if (pts === undefined) {
         ungraded.push(course);
       } else {
         simPts += pts * subj.units;
         simUnits += subj.units;
+        if (isFailGrade(subj.grade)) simFail = true;
       }
     });
 
@@ -1005,26 +1033,37 @@
       targets: partial ? ungraded : allEditable,
       fixedPts: finalizedPts + (partial ? simPts : 0),
       fixedUnits: finalizedUnits + (partial ? simUnits : 0),
+      fixedFail: lockedFail || (partial && simFail),
+      potentialUnits: finalizedUnits + editableUnits,
     };
   }
 
   const isSolvable = (sol) => (sol?.status === "feasible" || sol?.status === "trivial") && sol.assignments.length > 0;
 
-  function describeSemChip(label, target, st, locked, sol) {
-    const achieved = st.semGradedUnits > 0 && st.semQpi + EPS >= target;
-    const unreachable =
-      !locked &&
-      !achieved &&
-      st.semTotalQpiUnits > 0 &&
-      (sol?.status === "impossible" || sol?.status === "no_units");
+  function describeSemChip(label, target, st, locked, sol, inputs) {
+    const eligible = st.semGradedUnits >= MIN_HONOR_UNITS && !st.semHasFail;
+    const achieved = eligible && st.semQpi + EPS >= target;
+    let alert = "";
+    let alertTitle = "";
+
+    if (!locked && !achieved && st.semTotalQpiUnits > 0) {
+      if (inputs?.fixedFail) {
+        alert = `⚠ ${label} disqualified (F/FD)`;
+        alertTitle = `An F or FD in this semester disqualifies it from ${label}.`;
+      } else if ((inputs?.potentialUnits ?? 0) < MIN_HONOR_UNITS) {
+        alert = `⚠ ${label} needs ${MIN_HONOR_UNITS} graded units`;
+        alertTitle = `Only ${fmtUnits(inputs?.potentialUnits ?? 0)} graded QPI units are possible this semester; ${MIN_HONOR_UNITS} are required.`;
+      } else if (sol?.status === "impossible" || sol?.status === "no_units") {
+        alert = `⚠ ${label} unreachable`;
+        alertTitle = `${target.toFixed(2)} can't be reached with this semester's remaining units (other entered grades kept).`;
+      }
+    }
 
     return {
       hidden: locked || st.semTotalQpiUnits === 0,
-      alert: unreachable ? `⚠ ${label} unreachable` : "",
-      alertTitle: unreachable
-        ? `${target.toFixed(2)} can't be reached with this semester's remaining units (other entered grades kept).`
-        : "",
-      canFill: !locked && !achieved && isSolvable(sol),
+      alert,
+      alertTitle,
+      canFill: !locked && !achieved && !alert && isSolvable(sol),
       idleTitle: achieved ? `Already at ${label}` : `Fill the minimum grades for ${label}`,
     };
   }
@@ -1045,11 +1084,12 @@
     let fixedPts = 0;
     let fixedUnits = 0;
     const variableCourses = [];
+    let fixedFail = false;
 
     semesters.forEach((sem, sIdx) => {
       if (!sem.enabled) return;
       sem.subjects.forEach((subj, jIdx) => {
-        if (!subj.isQpi) return;
+        if (!subj.isQpi || subj.grade === "WP") return;
         const pts = GRADE_POINTS[subj.grade];
         const isVariable =
           !isSubjectLocked(sem, subj) &&
@@ -1060,11 +1100,14 @@
         } else if (pts !== undefined) {
           fixedPts += pts * subj.units;
           fixedUnits += subj.units;
+          if (isFailGrade(subj.grade)) fixedFail = true;
         }
       });
     });
 
-    const latinSolution = solveMinimumGrades(fixedPts, fixedUnits, variableCourses, chosenHonor.target);
+    const latinSolution = fixedFail
+      ? { status: "disqualified", maxPossibleQpi: 0, assignments: [] }
+      : solveMinimumGrades(fixedPts, fixedUnits, variableCourses, chosenHonor.target);
     return {
       unlocked,
       chosenHonor,
@@ -1112,8 +1155,8 @@
             <span class="addu-qpi-lock-badge" data-sem-lock hidden title="Completed semester locked to official SIS grades">🔒 Passed · SIS Locked</span>
           </label>
           <div class="addu-qpi-sem-qpi-box">
-            <span class="addu-qpi-sem-metric">Sem QPI: <strong data-sem-qpi>0.000</strong></span>
-            <span class="addu-qpi-sem-metric">Units: <strong data-sem-units>0/0</strong></span>
+            <span class="addu-qpi-sem-metric">Sem QPI: <strong data-sem-qpi>0.00</strong></span>
+            <span class="addu-qpi-sem-metric">Graded QPI Units: <strong data-sem-units>0/0</strong></span>
             <span class="addu-qpi-sem-standing" data-sem-standing>No QPI Grades</span>
           </div>
         </div>
@@ -1167,7 +1210,7 @@
         <div class="addu-tf-modal-header">
           <div class="addu-qpi-header-copy">
             <h3 id="addu-qpi-title">AdDU QPI, Per-Semester DL/PL &amp; Latin Honors Calculator</h3>
-            <p id="addu-qpi-desc">Passed semesters are locked to your official SIS grades. Simulate upcoming semesters and compute minimum grades for Latin Honors, Dean's List (3.35), and President's List (3.70). PATHFIT / PE count toward QPI; FYSF (ASF) and NSTP default to Non-QPI (click a pill to change).</p>
+            <p id="addu-qpi-desc">Simulate grades and check minimum targets for DL (3.40), PL (3.70), and Latin Honors. Passed terms are locked; NSTP and ASF default to Non-QPI.</p>
           </div>
           <div class="addu-qpi-toolbar-right">
             <button type="button" id="addu-qpi-enable-all" class="addu-tf-btn">Enable All</button>
@@ -1189,10 +1232,11 @@
 
         <div id="addu-qpi-content" hidden>
           <div id="addu-qpi-summary" class="addu-qpi-summary-bar">
-            <div class="addu-qpi-stat-tile"><span>Cumulative Simulated QPI</span><strong data-stat="cum">0.000</strong></div>
+            <div class="addu-qpi-stat-tile"><span>Cumulative Simulated QPI</span><strong data-stat="cum">0.00</strong></div>
             <div class="addu-qpi-stat-tile"><span>Graded QPI Units</span><strong data-stat="graded">0</strong></div>
             <div class="addu-qpi-stat-tile"><span>Remaining QPI Units</span><strong data-stat="remaining">0</strong></div>
             <div class="addu-qpi-stat-tile"><span>Active Total Units</span><strong data-stat="active">0</strong></div>
+            <div class="addu-qpi-stat-tile"><span>Latin Honors Standing</span><strong data-stat="honor">—</strong></div>
           </div>
 
           <div id="addu-qpi-targets" class="addu-qpi-targets-grid">
@@ -1245,6 +1289,7 @@
       graded: $('[data-stat="graded"]'),
       remaining: $('[data-stat="remaining"]'),
       active: $('[data-stat="active"]'),
+      honor: $('[data-stat="honor"]'),
     };
     const targetEls = [...overlay.querySelectorAll("#addu-qpi-targets .addu-qpi-target-card")];
     const honorTargetSel = $("#addu-latin-target-sel");
@@ -1350,10 +1395,11 @@
     }
 
     function updateSummary(stats) {
-      setText(statEls.cum, stats.cumQpi.toFixed(3));
+      setText(statEls.cum, stats.cumQpi.toFixed(2));
       setText(statEls.graded, fmtUnits(stats.gradedUnits));
       setText(statEls.remaining, fmtUnits(stats.remainingUnits));
       setText(statEls.active, fmtUnits(stats.activeTotalUnits));
+      setText(statEls.honor, latinStanding(stats));
     }
 
     function updateTargets(stats) {
@@ -1365,13 +1411,16 @@
         let text = "Achieved! ✓";
         let tone = "is-feasible";
 
-        if (!achieved) {
+        if (stats.hasFail) {
+          tone = "is-hard";
+          text = "Disqualified (F/FD)";
+        } else if (!achieved) {
           tone = "is-hard";
           text = `Short (${(stats.cumQpi - t.qpi).toFixed(2)})`;
           if (stats.remainingUnits > 0) {
             const reqAvg = (t.qpi * stats.activeTotalUnits - stats.gradedPoints) / stats.remainingUnits;
             if (reqAvg <= 4.0 + EPS) {
-              text = `Need ${Math.max(1.0, reqAvg).toFixed(3)} avg`;
+              text = `Need ${Math.max(1.0, reqAvg).toFixed(2)} avg`;
               tone = "";
             }
           }
@@ -1410,14 +1459,17 @@
         honorFromSel.value = String(ui.honorFromSemIdx);
       }
 
+      const disqualified = sol.status === "disqualified";
       const unreachable = sol.status === "impossible" || sol.status === "no_units";
       setText(
         honorPill,
-        unreachable
-          ? `⚠ Unreachable with ${fmtUnits(plan.varUnitsSum)}u left (max ${sol.maxPossibleQpi.toFixed(3)})`
-          : ""
+        disqualified
+          ? "⚠ Latin Honors disqualified — F/FD on record"
+          : unreachable
+            ? `⚠ Unreachable with ${fmtUnits(plan.varUnitsSum)}u left (max ${sol.maxPossibleQpi.toFixed(2)})`
+            : ""
       );
-      setHidden(honorPill, !unreachable);
+      setHidden(honorPill, !(disqualified || unreachable));
 
       honorApplyBtn.disabled = !plan.canApply;
       honorApplyBtn.title = sol.status === "achieved" ? "Already achieved" : "";
@@ -1452,25 +1504,10 @@
         toggle.disabled = locked;
         setHidden(card.querySelector("[data-sem-lock]"), !locked);
 
-        setText(card.querySelector("[data-sem-qpi]"), st.semQpi.toFixed(3));
+        setText(card.querySelector("[data-sem-qpi]"), st.semQpi.toFixed(2));
         setText(card.querySelector("[data-sem-units]"), `${fmtUnits(st.semGradedUnits)}/${fmtUnits(st.semTotalQpiUnits)}`);
 
-        let standing = "No QPI Grades";
-        let standingClass = "";
-        if (st.semGradedUnits > 0) {
-          if (st.semQpi + EPS >= PL_QPI) {
-            standing = "President's List";
-            standingClass = "is-pl";
-          } else if (st.semQpi + EPS >= DL_QPI) {
-            standing = "Dean's List";
-            standingClass = "is-dl";
-          } else if (st.semQpi >= 2.0) {
-            standing = "Good Standing";
-          } else {
-            standing = "Probation Risk";
-            standingClass = "is-low";
-          }
-        }
+        const { text: standing, cls: standingClass } = describeSemStanding(st);
         const standingEl = card.querySelector("[data-sem-standing]");
         setText(standingEl, standing);
         const standingCls = `addu-qpi-sem-standing${standingClass ? ` ${standingClass}` : ""}`;
@@ -1479,8 +1516,8 @@
         const inputs = collectSemesterSolveInputs(sem, sIdx);
         const dlSol = locked ? null : solveMinimumGrades(inputs.fixedPts, inputs.fixedUnits, inputs.targets, DL_QPI);
         const plSol = locked ? null : solveMinimumGrades(inputs.fixedPts, inputs.fixedUnits, inputs.targets, PL_QPI);
-        updateChip(card.querySelector('[data-chip="dl"]'), describeSemChip("DL", DL_QPI, st, locked, dlSol));
-        updateChip(card.querySelector('[data-chip="pl"]'), describeSemChip("PL", PL_QPI, st, locked, plSol));
+        updateChip(card.querySelector('[data-chip="dl"]'), describeSemChip("DL", DL_QPI, st, locked, dlSol, inputs));
+        updateChip(card.querySelector('[data-chip="pl"]'), describeSemChip("PL", PL_QPI, st, locked, plSol, inputs));
         setHidden(card.querySelector("[data-sem-reset]"), locked);
 
         const rows = card.querySelectorAll(".addu-qpi-subj-row");
