@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KnightKit</title>
+  <style>
+    :root {
+      --bg: var(--ext-bg, #ffffff);
+      --surface: var(--ext-surface, #f8fafc);
+      --surface-hover: var(--ext-surface-hover, #f1f5f9);
+      --border: var(--ext-border, #cbd5e1);
+      --text: var(--ext-text, #0f172a);
+      --muted: var(--ext-muted, #64748b);
+      --text-secondary: color-mix(in srgb, var(--text) 82%, var(--muted));
+      --primary: var(--ext-accent, #002855);
+      --primary-hover: var(--ext-accent-hover, #0a3d7a);
+      --primary-text: var(--ext-accent-text, #ffffff);
+      --accent: var(--ext-highlight, #0369a1);
+      --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+      --accent-border: color-mix(in srgb, var(--accent) 34%, transparent);
+      --live: var(--ext-ok-text, #14532d);
+      --live-soft: color-mix(in srgb, var(--live) 14%, transparent);
+      --live-border: color-mix(in srgb, var(--live) 36%, transparent);
+      --warn: var(--ext-warn-text, #92400e);
+      --bad: var(--ext-bad-text, #991b1b);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 344px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .popup-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.01em;
+      min-width: 0;
+    }
+
+    .brand-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+      flex-shrink: 0;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .course-tag {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 92px;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .icon-btn:hover,
+    .icon-btn.is-active {
+      background: var(--surface-hover);
+      border-color: var(--accent);
+    }
+
+    .theme-drawer {
+      display: none;
+      padding: 10px 14px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .theme-drawer.is-open {
+      display: block;
+    }
+
+    .theme-drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .theme-drawer-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .theme-drawer-sub {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .theme-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .theme-chip {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .theme-chip:hover {
+      background: var(--surface-hover);
+    }
+
+    .theme-chip.is-selected {
+      border-color: var(--accent);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px var(--accent-border);
+    }
+
+    .theme-swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+    }
+
+    .popup-body {
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 13px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .card-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .status-pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-pill.is-live {
+      background: var(--live-soft);
+      color: var(--live);
+      border-color: var(--live-border);
+    }
+
+    .class-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .class-code {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+
+    .room-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+      flex-shrink: 0;
+    }
+
+    .class-desc {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .class-meta {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .later-list {
+      margin-top: 9px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .later-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .later-item strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    .later-item span {
+      color: var(--muted);
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .deadline-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 2px;
+    }
+
+    .deadline-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      color: inherit;
+      text-decoration: none;
+      font-size: 12px;
+    }
+
+    a.deadline-item:hover {
+      background: var(--surface-hover);
+      border-color: var(--border);
+    }
+
+    .deadline-main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .deadline-title {
+      color: var(--text);
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .deadline-course {
+      color: var(--muted);
+      font-size: 10.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .deadline-side {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .deadline-rel {
+      color: var(--accent);
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+
+    .deadline-due {
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+
+    .deadline-item.is-soon .deadline-rel {
+      color: var(--warn);
+    }
+
+    .deadline-item.is-urgent {
+      background: color-mix(in srgb, var(--bad) 9%, transparent);
+      border-color: color-mix(in srgb, var(--bad) 34%, transparent);
+    }
+
+    .deadline-item.is-urgent .deadline-rel {
+      color: var(--bad);
+    }
+
+    .deadline-more {
+      font-size: 11px;
+      color: var(--muted);
+      margin: 4px 0 0 8px;
+    }
+
+    .empty-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .empty-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-text);
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface-hover);
+      border-color: var(--accent-border);
+    }
+
+    :root {
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .popup-header {
+      padding: 13px 14px;
+      box-shadow: 0 1px 0 color-mix(in srgb, var(--border) 60%, transparent);
+    }
+
+    .brand-dot {
+      box-shadow: 0 0 0 3px var(--accent-soft), 0 0 8px var(--accent);
+    }
+
+    .card {
+      border-radius: 12px;
+      padding: 13px 14px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 6px 14px -8px rgba(15, 23, 42, 0.16);
+    }
+
+    .card-label {
+      letter-spacing: 0.08em;
+    }
+
+    .class-code,
+    .deadline-rel,
+    .deadline-due,
+    .later-item span,
+    .class-meta,
+    .room-badge {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .room-badge,
+    .status-pill {
+      box-shadow: inset 0 0 0 1px var(--accent-border);
+      border-color: transparent;
+    }
+
+    .status-pill.is-live {
+      box-shadow: inset 0 0 0 1px var(--live-border);
+    }
+
+    .btn {
+      border-radius: 9px;
+    }
+
+    .btn-primary {
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+    }
+
+    .theme-chip {
+      border-radius: 8px;
+    }
+
+    @keyframes ppFadeDown {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes ppCardIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes ppDrawerIn {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes ppFresh {
+      from { opacity: 0.35; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes ppLive {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .popup-header {
+        animation: ppFadeDown 0.28s var(--ease) backwards;
+      }
+
+      .popup-body > * {
+        animation: ppCardIn 0.4s var(--ease) backwards;
+      }
+
+      .popup-body > :nth-child(1) { animation-delay: 0.04s; }
+      .popup-body > :nth-child(2) { animation-delay: 0.1s; }
+      .popup-body > :nth-child(3) { animation-delay: 0.16s; }
+
+      .theme-drawer.is-open {
+        animation: ppDrawerIn 0.22s var(--ease) backwards;
+      }
+
+      .theme-chip,
+      .btn,
+      .icon-btn,
+      a.deadline-item {
+        transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s var(--ease), box-shadow 0.15s ease;
+      }
+
+      .btn:hover,
+      .theme-chip:hover,
+      a.deadline-item:hover {
+        transform: translateY(-1px);
+      }
+
+      .btn:active,
+      .theme-chip:active,
+      .icon-btn:active,
+      a.deadline-item:active {
+        transform: scale(0.98);
+      }
+
+      .is-fresh {
+        animation: ppFresh 0.32s var(--ease) backwards;
+      }
+
+      .status-pill.is-live {
+        animation: ppLive 2.2s ease-in-out infinite;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition: none !important;
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="popup-header">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>KnightKit</span>
+    </div>
+    <div class="header-right">
+      <span id="course-badge" class="course-tag"></span>
+      <button type="button" id="theme-toggle-btn" class="icon-btn" title="Extension Theme (8 Presets)" aria-label="Choose extension theme" aria-expanded="false" aria-controls="theme-drawer">🎨</button>
+    </div>
+  </header>
+
+  <section id="theme-drawer" class="theme-drawer">
+    <div class="theme-drawer-head">
+      <span class="theme-drawer-title">Extension Theme</span>
+      <span class="theme-drawer-sub">8 Presets</span>
+    </div>
+    <div id="theme-grid" class="theme-grid"></div>
+  </section>
+
+  <main class="popup-body">
+    <section class="card">
+      <div class="card-header">
+        <span id="next-class-label" class="card-label">NEXT CLASS</span>
+        <span id="next-class-pill" class="status-pill" style="display:none;"></span>
+      </div>
+      <div id="next-class-content">
+        <div class="empty-title">Checking schedule…</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span class="card-label">UPCOMING DEADLINES</span>
+      </div>
+      <div id="deadlines-content">
+        <div class="empty-sub">No synced deadlines yet.</div>
+      </div>
+    </section>
+
+    <div class="actions">
+      <button type="button" id="open-sis-btn" class="btn btn-primary">Open SIS ↗</button>
+      <button type="button" id="open-daigler-btn" class="btn btn-secondary">Open Daigler25 ↗</button>
+    </div>
+  </main>
+
+  <script src="../shared/storage.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
