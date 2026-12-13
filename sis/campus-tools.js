@@ -189,6 +189,7 @@
 
   const pad2 = (n) => String(n).padStart(2, "0");
   const normKey = (s) => clean(s).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const subjKey = (s) => Utils.subjectKey(s);
   const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
   const toMins = (hhmm, fallback = 0) => {
@@ -325,12 +326,12 @@
   function searchOfferings(offerings, query, limit = 12) {
     const needle = clean(query).toUpperCase();
     if (needle.length < 2) return [];
-    const compact = normKey(needle);
+    const compact = subjKey(needle);
     const scored = [];
 
     for (const o of offerings) {
       const code = clean(o.code).toUpperCase();
-      const subjectKey = normKey(o.subject);
+      const subjectKey = subjKey(o.subject);
       const teacher = clean(o.teacher).toUpperCase();
       const desc = clean(o.description).toUpperCase();
 
@@ -488,7 +489,7 @@
     for (const group of groups) {
       for (const raw of group) {
         const subject = clean(raw);
-        const key = normKey(subject);
+        const key = subjKey(subject);
         if (key && !seen.has(key)) seen.set(key, subject);
       }
     }
@@ -534,6 +535,29 @@
     }
   }
 
+  async function fetchSubjectMatches(subject) {
+    const key = subjKey(subject);
+    const variants = Utils.subjectQueryVariants(subject);
+
+    for (let i = 0; i < variants.length; i++) {
+      const rows = await queryLiveSis(variants[i]);
+      if (rows === null) return null;
+
+      const seen = new Set();
+      const match = rows.filter((r) => {
+        if (subjKey(r.subject) !== key) return false;
+        const rowKey = `${r.code}|${r.schedule}`;
+        if (seen.has(rowKey)) return false;
+        seen.add(rowKey);
+        return true;
+      });
+      if (match.length) return match;
+
+      if (i < variants.length - 1) await Utils.sleep(LIVE_DELAY_MS);
+    }
+    return [];
+  }
+
   async function liveRefresh(subjects, { onProgress, shouldCancel }) {
     const catalog = await getCatalog();
     const current = Array.isArray(catalog.offerings) ? catalog.offerings : [];
@@ -553,10 +577,10 @@
       }
       onProgress(done, subjects.length, `Fetching ${subject}…`);
 
-      const rows = await queryLiveSis(subject);
+      const matched = await fetchSubjectMatches(subject);
       done++;
 
-      if (rows === null) {
+      if (matched === null) {
         failed++;
         if (++consecutive >= LIVE_MAX_CONSECUTIVE_ERRORS) {
           aborted = true;
@@ -564,16 +588,7 @@
         }
       } else {
         consecutive = 0;
-        const key = normKey(subject);
-        const seen = new Set();
-        const match = rows.filter((r) => {
-          if (normKey(r.subject) !== key) return false;
-          const rowKey = `${r.code}|${r.schedule}`;
-          if (seen.has(rowKey)) return false;
-          seen.add(rowKey);
-          return true;
-        });
-        if (match.length) fetched.set(key, match);
+        if (matched.length) fetched.set(subjKey(subject), matched);
         else empty++;
       }
 
@@ -597,7 +612,7 @@
     onProgress(done, subjects.length, "Saving catalog…");
 
     const deptByCode = new Map(current.map((o) => [clean(o.code), o.units]));
-    const kept = current.filter((o) => !fetched.has(normKey(o.subject)));
+    const kept = current.filter((o) => !fetched.has(subjKey(o.subject)));
     const incoming = [...fetched.values()].flatMap((rows) =>
       rows.map((r) => ({
         code: r.code,
@@ -644,7 +659,7 @@
         classList
           .map((c) => clean(c?.subject))
           .filter(Boolean)
-          .map((s) => [normKey(s), s])
+          .map((s) => [subjKey(s), s])
       ).values(),
     ];
 

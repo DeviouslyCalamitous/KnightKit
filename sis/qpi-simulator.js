@@ -71,7 +71,7 @@
   const SY_RE = /\b(20\d{2})\s*-\s*20\d{2}\b/;
   const SY_RE_G = /\b20\d{2}\s*-\s*20\d{2}\b/g;
   const SECTION_YEAR_RE = /\b[A-Za-z]{2,10}\s*([1-5])\s*-\s*[A-Za-z0-9]{1,3}\b/;
-  const SUBJECT_CODE_RE = /^[A-Z]{2,8}\s*-?\s*\d{1,4}[A-Z]?$/i;
+  const SUBJECT_CODE_RE = Utils.SUBJECT_CODE_RE;
 
   const META_FIELDS = ["idNo", "cardNo", "name", "year", "semester", "schoolYear", "section"];
   const LABEL_FIELDS = new Map([

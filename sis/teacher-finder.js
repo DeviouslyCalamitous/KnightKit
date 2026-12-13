@@ -22,7 +22,7 @@
     }
   };
 
-  const normSubject = (s) => clean(s).toUpperCase().replace(/\s+/g, "");
+  const normSubject = (s) => Utils.subjectKey(s);
   const normSection = (s) => clean(s).toUpperCase().replace(/[^A-Z0-9]/g, "");
   const scheduleKey = (s) => stripStars(s).toLowerCase().replace(/\s+/g, "");
 
@@ -191,7 +191,23 @@
   function findScheduleTargets() {
     const targets = [];
     const seen = new Set();
+    const alignTables = new Map();
+    const subjectColumns = new Map();
     let headerInjected = false;
+
+    const subjectColumn = (table) => {
+      if (!table) return -1;
+      if (subjectColumns.has(table)) return subjectColumns.get(table);
+      const headerRow = [...table.querySelectorAll("tr")].find((r) => {
+        if (r.querySelector("table")) return false;
+        const hTexts = [...r.children].map((c) => clean(c.textContent).toUpperCase());
+        return hTexts.some((t) => t.includes("SUBJ")) && hTexts.some((t) => t.includes("SCHEDULE"));
+      });
+      const heads = headerRow ? [...headerRow.children].filter((el) => !el.classList.contains("addu-tf-th")) : [];
+      const idx = heads.findIndex((c) => /^SUBJ/i.test(clean(c.textContent)));
+      subjectColumns.set(table, idx);
+      return idx;
+    };
 
     for (const row of document.querySelectorAll("table tr")) {
       if (row.querySelector("table")) continue;
@@ -202,7 +218,13 @@
       if (cells.length < 3) continue;
 
       const texts = cells.map((c) => clean(c.textContent));
-      const subjIdx = texts.findIndex((t) => /^[A-Z]{2,8}\s+\d{1,4}[A-Z]?$/i.test(t));
+      let subjIdx = texts.findIndex((t) => Utils.isSubjectCode(t));
+      if (subjIdx === -1) {
+        const col = subjectColumn(row.closest("table"));
+        if (col !== -1 && col < texts.length && Utils.isSubjectCode(texts[col], { allowNumericOnly: true })) {
+          subjIdx = col;
+        }
+      }
       const schedIdx = texts.findIndex((t) => /\d{1,2}:\d{2}\s*[AP]/i.test(t));
 
       if (subjIdx === -1 || schedIdx === -1) continue;
@@ -217,6 +239,7 @@
       const titleIdx =
         subjIdx + 1 < schedIdx && !/^\d{1,2}-\d{3,4}$/.test(texts[subjIdx + 1]) ? subjIdx + 1 : -1;
       const insertAfterIdx = titleIdx !== -1 ? titleIdx : subjIdx;
+      if (table && !alignTables.has(table)) alignTables.set(table, insertAfterIdx);
 
       if (table && !headerInjected) {
         headerInjected = true;
@@ -244,7 +267,8 @@
         cells[insertAfterIdx]?.after(targetCell);
       }
 
-      const unitText = texts.find((t) => /^\d+(\.\d+)?(\s*\/\s*\d+(\.\d+)?)?$/.test(t)) || "3";
+      const unitText =
+        texts.find((t, i) => i !== subjIdx && /^\d+(\.\d+)?(\s*\/\s*\d+(\.\d+)?)?$/.test(t)) || "3";
 
       targets.push({
         row,
@@ -256,6 +280,18 @@
         classCode: texts.find((t) => /^\d{1,2}-\d{3,4}$/.test(t)) || "",
         units: parseFloat(unitText) || 3,
       });
+    }
+
+    for (const [table, afterIdx] of alignTables) {
+      for (const row of table.querySelectorAll("tr")) {
+        if (row.querySelector("table, .addu-tf-cell, .addu-tf-th")) continue;
+        const cells = [...row.children].filter((el) => el.tagName === "TD" || el.tagName === "TH");
+        if (cells.length < 3 || !cells[afterIdx]) continue;
+        if (!cells.some((c) => /\d{1,2}:\d{2}\s*[AP]/i.test(clean(c.textContent)))) continue;
+        const filler = document.createElement("td");
+        filler.className = "addu-tf-cell";
+        cells[afterIdx].after(filler);
+      }
     }
 
     return targets;
@@ -549,14 +585,26 @@
     if (ctx.stats.liveErrors >= MAX_LIVE_ERRORS) return empty;
 
     let result = empty;
-    const bySubject = await queryLiveSis(item.subject);
+    let failed = false;
+    const variants = Utils.subjectQueryVariants(item.subject);
+
+    for (let i = 0; i < variants.length; i++) {
+      const rows = await queryLiveSis(variants[i]);
+      if (rows === null) {
+        failed = true;
+        break;
+      }
+      if (rows.some((r) => normSubject(r.subject) === key)) {
+        result = { rows, fromSubjectQuery: true };
+        break;
+      }
+      if (i < variants.length - 1) await sleep(250);
+    }
     await sleep(300);
 
-    if (bySubject === null) {
+    if (failed) {
       ctx.stats.liveErrors++;
-    } else if (bySubject.length) {
-      result = { rows: bySubject, fromSubjectQuery: true };
-    } else if (ctx.meta.section) {
+    } else if (result === empty && ctx.meta.section) {
       if (!ctx.sectionRows) {
         await sleep(250);
         const bySection = await queryLiveSis(ctx.meta.section);

@@ -64,6 +64,48 @@
 
   const escapeRegex = (value) => String(value ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+  const SUBJECT_CODE_RE =
+    /^(?!(?:SEM|SEMESTER|YR|SY|YEAR|TERM)\b)[A-Z]{2,8}(?:\s+[A-Z]{1,4})?\s*-?\s*\d{1,4}(?:\.\d+)?(?:\s?[A-Z]{1,2})?\s?[*+]?$/i;
+
+  const NUMERIC_SUBJECT_RE = /^\d{4}$/;
+
+  function isSubjectCode(value, { allowNumericOnly = false } = {}) {
+    const text = clean(value);
+    if (SUBJECT_CODE_RE.test(text)) return true;
+    return allowNumericOnly && NUMERIC_SUBJECT_RE.test(text);
+  }
+
+  const subjectKey = (value) =>
+    clean(value)
+      .toUpperCase()
+      .replace(/[\s-]+/g, "")
+      .replace(/[*+]+$/, "");
+
+  function subjectQueryVariants(subject) {
+    const spaced = clean(subject);
+    if (!spaced) return [];
+
+    const forms = (text) => {
+      const gapped = text.match(/^([A-Za-z]{2,8})\s+([A-Za-z]{1,4})\s*(\d.*)$/);
+      if (gapped) {
+        const [, a, b, rest] = gapped;
+        return [text, `${a}${b} ${rest}`, `${a}${b}${rest.replace(/\s+/g, "")}`];
+      }
+
+      const suffixed = text.match(/^([A-Za-z]{2,8})\s*(\d{1,4}(?:\.\d+)?)\s+([A-Za-z]{1,2})([*+]*)$/);
+      if (suffixed) {
+        const [, a, b, c, marker] = suffixed;
+        return [text, `${a} ${b}${c}${marker}`, `${a}${b}${c}${marker}`];
+      }
+
+      return [text];
+    };
+
+    const marked = spaced.match(/^(.*?)\s*[*+]+$/);
+    const base = marked ? clean(marked[1]) : "";
+    return [...new Set([...forms(spaced), ...(base ? forms(base) : [])])].filter(Boolean);
+  }
+
   function toNumber(value, fallback = 0) {
     if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
     const n = parseFloat(String(value ?? "").replace(/[^0-9.+-]/g, ""));
@@ -522,7 +564,7 @@
       .join("; ");
   }
 
-  const TITLE_SUBJECT_CODE_RE = /\b([A-Z]{2,6})[\s-]*(\d{3,4}[A-Z]?)\b/g;
+  const TITLE_SUBJECT_CODE_RE = /\b([A-Z]{2,8}(?:[\s-]+[A-Z]{1,3})?)[\s-]*(\d{3,4}(?:\.\d+)?[A-Z]?)(?![\w]|\.\d)/g;
 
   function normalizeCourseTitle(raw, { stripCodes = false } = {}) {
     let t = String(raw ?? "")
@@ -549,17 +591,18 @@
       return { match: true, via: "code" };
     }
 
-    const subject = clean(cls.subject).toUpperCase().replace(/\s+/g, "");
-    const parts = subject.match(/^([A-Z]+)(\d+[A-Z]?)$/);
+    const subject = subjectKey(cls.subject);
+    const parts = subject.match(/^([A-Z]+)(\d+(?:\.\d+)?[A-Z]?)$/);
     if (parts) {
-      const re = new RegExp(`\\b${escapeRegex(parts[1])}[\\s-]*${escapeRegex(parts[2])}\\b`, "i");
+      const letters = parts[1].split("").map(escapeRegex).join("\\s*");
+      const re = new RegExp(`\\b${letters}[\\s-]*${escapeRegex(parts[2])}(?![A-Za-z0-9_]|\\.\\d)`, "i");
       if (re.test(upper)) return { match: true, via: "subject" };
     } else if (subject.length >= 4 && new RegExp(`\\b${escapeRegex(subject)}\\b`, "i").test(upper)) {
       return { match: true, via: "subject" };
     }
 
     for (const m of upper.matchAll(TITLE_SUBJECT_CODE_RE)) {
-      if (`${m[1]}${m[2]}` !== subject) return none;
+      if (`${m[1]}${m[2]}`.replace(/[\s-]+/g, "") !== subject) return none;
     }
 
     const sisTitle = normalizeCourseTitle(cls.title || cls.description);
@@ -1376,6 +1419,10 @@
     normalizeDeadlines,
     normalizeCourseTitle,
     matchCourseTitle,
+    SUBJECT_CODE_RE,
+    isSubjectCode,
+    subjectKey,
+    subjectQueryVariants,
   };
 
   root.AdduCompanion.CatalogLoader = {
