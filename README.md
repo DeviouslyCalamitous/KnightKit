@@ -38,19 +38,32 @@ KnightKit is a Chrome/Edge browser extension for Ateneo de Davao University stud
 
 Everything runs 100% locally in `chrome.storage.local`. There are no external servers, no analytics, and the extension never has access to your AdDUNET password. Your data stays in your browser unless you export it yourself.
 
-## Manual Installation (Load Unpacked)
+## How to Install (Takes ~1 Minute)
 
-KnightKit is still waiting on Chrome Web Store review, so for now you load it manually.
+KnightKit is still waiting for Chrome Web Store approval, so you need to add it to your browser manually for now. Works on **Google Chrome**, **Microsoft Edge**, and **Brave** (Windows or Mac).
 
-1. Download the repo as a ZIP and extract it, or clone it:
-   ```
-   git clone https://github.com/<your-username>/KnightKit.git
-   ```
-2. Open `chrome://extensions` in Chrome (or `edge://extensions` in Edge).
-3. Turn on **Developer mode** (top right in Chrome, left sidebar in Edge).
-4. Click **Load unpacked**.
-5. Select the `KnightKit` folder (the one that contains `manifest.json`).
-6. Open SIS or Daigler25 and the extension should be active.
+### Step 1: Download & Unzip the Folder
+1. On this page, click the green **`<> Code`** button near the top right, then click **Download ZIP**.
+2. Open your **Downloads** folder and **extract (unzip)** the downloaded file:
+   * **Windows:** Right-click **`KnightKit-main.zip`** → click **Extract All...** → click **Extract**.
+   * **Mac:** Double-click **`KnightKit-main.zip`** to unpack it into a regular folder.
+   > **Important:** Chrome cannot load a `.zip` file directly—make sure you unzip it first.
+
+### Step 2: Turn On Developer Mode in Your Browser
+1. Open a new browser tab, copy and paste **`chrome://extensions`** into the top address bar, and press **Enter** *(if you use Edge, paste **`edge://extensions`** instead)*.
+2. Turn on the **Developer mode** toggle switch (top-right corner in Chrome, or left sidebar in Edge).
+
+### Step 3: Load KnightKit
+1. Click the **Load unpacked** button that appears near the top left.
+2. Browse to your **Downloads** folder, click into the unzipped **`KnightKit-main`** folder, and click **Select Folder**.
+   * *Note:* Windows sometimes creates a folder inside a folder (`KnightKit-main` → `KnightKit-main`). If you see another `KnightKit-main` folder inside, double-click into that inner folder first, then click **Select Folder**.
+3. Open [SIS](https://sis.addu.edu.ph) or [Daigler25](https://daigler25.addu.edu.ph) (or **refresh** the page if you already have them open) and KnightKit will appear automatically. You can also click the **puzzle piece icon** in your browser's top-right toolbar to pin the KnightKit icon.
+
+### Common Issues
+* **"Manifest file is missing or unreadable":** You either selected the `.zip` file instead of the unzipped folder, or you selected the outer folder instead of the inner `KnightKit-main` folder.
+* **The KnightKit panel doesn't show up:** Refresh your SIS or Daigler25 tab (`Ctrl + R` on Windows, `Cmd + R` on Mac) after loading the extension.
+
+---
 
 ## Disclaimer
 
