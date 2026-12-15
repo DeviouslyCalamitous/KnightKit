@@ -4,13 +4,8 @@
   const { Storage, Utils, CatalogLoader } = window.AdduCompanion;
   const { clean, stripStars, sleep } = Utils;
 
-  const SEARCH_URL = "https://sis.addu.edu.ph/search_subjects";
   const CACHE_KEY = "addu_active_schedule";
-  const LIVE_TIMEOUT_MS = 12000;
-  const MAX_LIVE_ERRORS = 2;
   const ROW_PACE_MS = 100;
-  const STATUS_RANK = { tba: 1, estimated: 2, confirmed: 3 };
-  const domParser = new DOMParser();
 
   let scanInFlight = null;
 
@@ -86,6 +81,7 @@
     const tSubj = normSubject(target.subject);
     const tCode = clean(target.classCode);
     const tSched = scheduleKey(target.schedule);
+    const tRowKey = clean(target.rowKey);
     const sameSubjectCount = list.filter((c) => normSubject(c.subject) === tSubj).length;
 
     let best = null;
@@ -96,9 +92,11 @@
       const subjOk = normSubject(c.subject) === tSubj;
       const schedOk = Boolean(tSched) && scheduleKey(c.schedule) === tSched;
       const codeOk = Boolean(tCode) && Boolean(cCode) && tCode === cCode;
+      const rowKeyOk = Boolean(tRowKey) && clean(c.rowKey) === tRowKey;
 
       let score = 0;
-      if (codeOk && schedOk) score = 4;
+      if (rowKeyOk) score = 5;
+      else if (codeOk && schedOk) score = 4;
       else if (codeOk) score = 3;
       else if (subjOk && schedOk) score = 2;
       else if (subjOk && sameSubjectCount === 1) score = 1;
@@ -188,11 +186,20 @@
     return meta;
   }
 
+  // Cell text without our injected links, so re-scans read the same values as the first scan.
+  function cellText(cell) {
+    const injected = ".addu-tf-daigler-link, .addu-tf-mail-btn";
+    if (!cell.querySelector(injected)) return clean(cell.textContent);
+    const copy = cell.cloneNode(true);
+    copy.querySelectorAll(injected).forEach((el) => el.remove());
+    return clean(copy.textContent);
+  }
   function findScheduleTargets() {
     const targets = [];
-    const seen = new Set();
     const alignTables = new Map();
     const subjectColumns = new Map();
+    const rowOccurrences = new WeakMap();
+    const tableIndexes = new Map([...document.querySelectorAll("table")].map((table, index) => [table, index]));
     let headerInjected = false;
 
     const subjectColumn = (table) => {
@@ -217,7 +224,7 @@
       );
       if (cells.length < 3) continue;
 
-      const texts = cells.map((c) => clean(c.textContent));
+      const texts = cells.map(cellText);
       let subjIdx = texts.findIndex((t) => Utils.isSubjectCode(t));
       if (subjIdx === -1) {
         const col = subjectColumn(row.closest("table"));
@@ -231,9 +238,7 @@
 
       const subject = texts[subjIdx];
       const schedule = texts[schedIdx];
-      const key = `${subject}|${schedule}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const classCode = texts.find((t) => /^\d{1,2}-\d{3,4}$/.test(t)) || "";
 
       const table = row.closest("table");
       const titleIdx =
@@ -270,6 +275,16 @@
       const unitText =
         texts.find((t, i) => i !== subjIdx && /^\d+(\.\d+)?(\s*\/\s*\d+(\.\d+)?)?$/.test(t)) || "3";
 
+      // SIS can contain distinct enrollments with identical visible values. Keep each
+      // physical row and disambiguate only identical signatures within its table.
+      const signature = [subject, scheduleKey(schedule), classCode, texts[titleIdx] || ""]
+        .map((part) => clean(part).toUpperCase())
+        .join("|");
+      const occurrences = rowOccurrences.get(table) || new Map();
+      const occurrence = occurrences.get(signature) || 0;
+      occurrences.set(signature, occurrence + 1);
+      rowOccurrences.set(table, occurrences);
+
       targets.push({
         row,
         subjectCell: cells[subjIdx],
@@ -277,7 +292,8 @@
         subject,
         title: titleIdx !== -1 ? texts[titleIdx] : "",
         schedule,
-        classCode: texts.find((t) => /^\d{1,2}-\d{3,4}$/.test(t)) || "",
+        classCode,
+        rowKey: `${tableIndexes.get(table) ?? 0}:${signature}:${occurrence}`,
         units: parseFloat(unitText) || 3,
       });
     }
@@ -295,58 +311,6 @@
     }
 
     return targets;
-  }
-
-  async function fetchText(url, options = {}) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), LIVE_TIMEOUT_MS);
-    try {
-      const res = await fetch(url, { credentials: "include", ...options, signal: ctrl.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.text();
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async function queryLiveSis(query) {
-    try {
-      const formDoc = domParser.parseFromString(await fetchText(SEARCH_URL), "text/html");
-      const buildId = formDoc.querySelector('input[name="form_build_id"]')?.value;
-      const token = formDoc.querySelector('input[name="form_token"]')?.value;
-      if (!buildId || !token) throw new Error("SIS search form tokens not found (session expired?)");
-
-      const payload = new URLSearchParams({
-        classcode: query,
-        op: "Search",
-        form_build_id: buildId,
-        form_token: token,
-        form_id: "inquiry_form",
-      });
-
-      const html = await fetchText(SEARCH_URL, { method: "POST", body: payload });
-      const doc = domParser.parseFromString(html, "text/html");
-      const rows = [];
-
-      doc.querySelectorAll("table tr").forEach((r) => {
-        const cells = r.querySelectorAll("td");
-        if (cells.length < 11) return;
-        rows.push({
-          code: clean(cells[0].textContent),
-          subject: clean(cells[1].textContent),
-          description: clean(cells[2].textContent),
-          units: clean(cells[3]?.textContent || ""),
-          schedule: clean(cells[8].textContent),
-          teacher: clean(cells[9].textContent) || "TBA",
-          sections: clean(cells[10].textContent),
-        });
-      });
-
-      return rows;
-    } catch (err) {
-      console.warn("[AdDU TeacherFinder] Live SIS query failed:", query, err);
-      return null;
-    }
   }
 
   function classifyBlockType(sectionsRaw, studentSection) {
@@ -379,7 +343,8 @@
     const sameSubject = list.filter((c) => normSubject(c.subject) === wantSubj);
     const hasSection = (c) => offeringHasSection(c.sections, section);
 
-    let matched = wantCode ? list.filter((c) => clean(c.code) === wantCode) : [];
+    const byCode = wantCode ? list.filter((c) => clean(c.code) === wantCode) : [];
+    let matched = byCode.filter((c) => normSubject(c.subject) === wantSubj);
 
     if (!matched.length && schedule) {
       const keyWant = scheduleKey(schedule);
@@ -425,7 +390,7 @@
         ...base,
         status: "tba",
         teacher: "TBA (Ambiguous)",
-        tip: `Several ${subject} offerings share this schedule (${matchedTeachers.join("; ")}). Check the class code on SIS.`,
+        tip: `Multiple matches: ${matchedTeachers.join("; ")}. Check the class code on SIS.`,
       };
     }
 
@@ -443,7 +408,7 @@
           ...base,
           status: "estimated",
           teacher: otherProfs[0],
-          tip: `Estimate: only ${otherProfs[0]} is encoded across ${sameSubject.length} ${subject} entries while this section is blank. Verify on Daigler25.`,
+          tip: `Estimate: only ${otherProfs[0]} is listed for ${subject}. Verify on Daigler25.`,
         };
       }
       if (otherProfs.length) {
@@ -451,14 +416,14 @@
           ...base,
           status: "tba",
           teacher: "TBA (Unassigned)",
-          tip: `This section is blank in SIS. Other ${subject} sections list: ${otherProfs.join("; ")}.`,
+          tip: `Not assigned yet. Other ${subject} sections: ${otherProfs.join("; ")}.`,
         };
       }
       return {
         ...base,
         status: "tba",
         teacher: "TBA (Not yet assigned)",
-        tip: `No instructor encoded yet for ${subject}.`,
+        tip: `No instructor listed yet for ${subject}.`,
       };
     }
 
@@ -467,8 +432,8 @@
       status: "tba",
       teacher: otherProfs.length ? "TBA (Unassigned)" : "TBA (Not yet assigned)",
       tip: otherProfs.length
-        ? `This exact section was not found in the catalog. Other ${subject} sections list: ${otherProfs.join("; ")}.`
-        : `No ${subject} offering matching this schedule was found yet.`,
+        ? `Section not in catalog. Other ${subject} sections: ${otherProfs.join("; ")}.`
+        : `No ${subject} match found yet.`,
     };
   }
 
@@ -526,7 +491,7 @@
     if (!target.targetCell) return;
     applyNativeTypography(target);
     target.row?.classList.add("is-scanning");
-    target.targetCell.innerHTML = `<div class="addu-tf-slot"><span class="addu-tf-finding" role="status">Finding...</span></div>`;
+    target.targetCell.innerHTML = `<div class="addu-tf-slot"><span class="addu-tf-finding" role="status">Finding…</span></div>`;
   }
 
   function renderInstructorSlot(target, entry, studentSection = "") {
@@ -563,9 +528,9 @@
 
     const block = classifyBlockType(entry.sections, studentSection);
     if (block.blockType === "mixed") {
-      slot.appendChild(makeBadge("mixed", "Mixed", `Mixed with: ${block.sharedWith.join(", ")}`));
+      slot.appendChild(makeBadge("mixed", "Mixed", `Shared with: ${block.sharedWith.join(", ")}`));
     } else if (block.blockType === "block") {
-      slot.appendChild(makeBadge("block", "Block", `Dedicated block: ${block.sectionList.join(", ")} only`));
+      slot.appendChild(makeBadge("block", "Block", `Block: ${block.sectionList.join(", ")} only`));
     }
 
     targetCell.appendChild(slot);
@@ -577,78 +542,28 @@
     } catch {}
   }
 
-  async function lookupLive(item, ctx) {
-    const key = normSubject(item.subject);
-    if (ctx.liveCache.has(key)) return ctx.liveCache.get(key);
+  function resolveForTarget(item, ctx) {
+    if (!ctx.catalogOfferings.length) return catalogUnavailable(item);
 
-    const empty = { rows: [], fromSubjectQuery: true };
-    if (ctx.stats.liveErrors >= MAX_LIVE_ERRORS) return empty;
-
-    let result = empty;
-    let failed = false;
-    const variants = Utils.subjectQueryVariants(item.subject);
-
-    for (let i = 0; i < variants.length; i++) {
-      const rows = await queryLiveSis(variants[i]);
-      if (rows === null) {
-        failed = true;
-        break;
-      }
-      if (rows.some((r) => normSubject(r.subject) === key)) {
-        result = { rows, fromSubjectQuery: true };
-        break;
-      }
-      if (i < variants.length - 1) await sleep(250);
-    }
-    await sleep(300);
-
-    if (failed) {
-      ctx.stats.liveErrors++;
-    } else if (result === empty && ctx.meta.section) {
-      if (!ctx.sectionRows) {
-        await sleep(250);
-        const bySection = await queryLiveSis(ctx.meta.section);
-        if (bySection === null) ctx.stats.liveErrors++;
-        ctx.sectionRows = bySection || [];
-      }
-      result = { rows: ctx.sectionRows, fromSubjectQuery: false };
-    }
-
-    ctx.liveCache.set(key, result);
-    return result;
-  }
-
-  async function resolveForTarget(item, ctx) {
     const subjKey = normSubject(item.subject);
-    const wantCode = clean(item.classCode);
-    const pool = ctx.catalogOfferings.filter(
-      (o) => (wantCode && clean(o.code) === wantCode) || normSubject(o.subject) === subjKey
-    );
+    const pool = ctx.catalogOfferings.filter((o) => normSubject(o.subject) === subjKey);
 
-    const opts = {
+    return resolveInstructor(pool, {
       subject: item.subject,
       classCode: item.classCode,
       schedule: item.schedule,
       section: ctx.meta.section,
-    };
-
-    let resolved = resolveInstructor(pool, opts);
-
-    if (!pool.length || resolved.status === "tba") {
-      const live = await lookupLive(item, ctx);
-      if (live.rows.length) {
-        const liveResolved = resolveInstructor(live.rows, {
-          ...opts,
-          allowEstimate: live.fromSubjectQuery,
-        });
-        if (!pool.length || STATUS_RANK[liveResolved.status] > STATUS_RANK[resolved.status]) {
-          resolved = liveResolved;
-        }
-      }
-    }
-
-    return resolved;
+    });
   }
+
+  const catalogUnavailable = (item) => ({
+    status: "tba",
+    teacher: "TBA (Catalog unavailable)",
+    code: item.classCode || "",
+    sections: "",
+    description: item.title || "",
+    tip: "Catalog failed to load. Reload the page, then rescan.",
+  });
 
   const failedResolution = (item) => ({
     status: "tba",
@@ -656,7 +571,7 @@
     code: item.classCode || "",
     sections: "",
     description: item.title || "",
-    tip: `Could not look up ${item.subject}. Click Re-Scan to try again.`,
+    tip: `Lookup failed for ${item.subject}. Rescan to retry.`,
   });
 
   function buildEntry(item, resolved, studentSection) {
@@ -674,6 +589,7 @@
       tip: resolved.tip || "",
       blockType,
       sections: resolved.sections || "",
+      rowKey: item.rowKey || "",
       units: item.units,
       slots: Utils.parseScheduleSlots(item.schedule),
     };
@@ -697,23 +613,16 @@
 
     const compiled = [];
     const counts = { confirmed: 0, estimated: 0, tba: 0 };
-    const stats = { liveErrors: 0 };
 
     try {
-      let catalogOfferings = [];
-      try {
-        const catalog = await CatalogLoader.load();
-        catalogOfferings = Array.isArray(catalog?.offerings) ? catalog.offerings : [];
-      } catch (err) {
-        console.warn("[AdDU TeacherFinder] Catalog unavailable, using live SIS only:", err);
-      }
-
-      const ctx = { meta, catalogOfferings, stats, liveCache: new Map(), sectionRows: null };
+      const catalog = await CatalogLoader.load();
+      const catalogOfferings = Array.isArray(catalog?.offerings) ? catalog.offerings : [];
+      const ctx = { meta, catalogOfferings };
       const paced = !prefersReducedMotion();
 
       for (let i = 0; i < targets.length; i++) {
         const item = targets[i];
-        onProgress?.(i, targets.length, `Checking ${item.subject}...`);
+        onProgress?.(i, targets.length, `Checking ${item.subject}…`);
         renderScanning(item);
         keepRowVisible(item.row);
         const startedAt = performance.now();
@@ -735,7 +644,7 @@
         renderInstructorSlot(item, entry, meta.section);
       }
 
-      onProgress?.(targets.length, targets.length, "Compiled!");
+      onProgress?.(targets.length, targets.length, "Done");
 
       const persisted = await Storage.set(
         CACHE_KEY,
@@ -744,7 +653,7 @@
       if (!persisted) console.warn("[AdDU TeacherFinder] Could not persist the compiled schedule.");
 
       await sleep(200);
-      await onDone?.(counts, compiled, false, { liveErrors: stats.liveErrors });
+      await onDone?.(counts, compiled, false);
       return compiled;
     } finally {
       for (const t of targets) {
@@ -774,16 +683,21 @@
     const studentSection = getStudentMeta().section || saved.meta?.section || "";
     const counts = { confirmed: 0, estimated: 0, tba: 0 };
 
+    const remainingTargets = new Set(targets);
     for (const cls of saved.classes) {
       if (cls.status === "confirmed") counts.confirmed++;
       else if (cls.status === "estimated") counts.estimated++;
       else counts.tba++;
 
-      const matchingTarget = targets.find((t) => matchClass(t, [cls], 2));
-      if (matchingTarget) renderInstructorSlot(matchingTarget, cls, studentSection);
+      const exact = cls.rowKey ? targets.find((t) => remainingTargets.has(t) && t.rowKey === cls.rowKey) : null;
+      const matchingTarget = exact || [...remainingTargets].find((t) => matchClass(t, [cls], 2));
+      if (matchingTarget) {
+        remainingTargets.delete(matchingTarget);
+        renderInstructorSlot(matchingTarget, cls, studentSection);
+      }
     }
 
-    await onDone?.(counts, saved.classes, true, { liveErrors: 0 });
+    await onDone?.(counts, saved.classes, true);
   }
 
   window.AdduCompanion.TeacherFinder = {

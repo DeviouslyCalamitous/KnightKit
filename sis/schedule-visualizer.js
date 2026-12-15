@@ -27,95 +27,121 @@
     { id: "matrix", label: "5. Visual Time-Block Matrix", short: "Matrix" },
   ];
 
+  const DEVICES = { phone: "Phone", tablet: "iPad / Tablet", desktop: "Desktop" };
+  const FORMATS = [
+    ["iphone", "phone", "iPhone", 1170, 2532],
+    ["iphone_max", "phone", "Large iPhone", 1290, 2796],
+    ["android", "phone", "Android", 1080, 2400],
+    ["ipad_portrait", "tablet", "Portrait", 2048, 2732],
+    ["ipad_landscape", "tablet", "Landscape", 2732, 2048],
+    ["fhd", "desktop", "Full HD", 1920, 1080],
+    ["qhd", "desktop", "QHD", 2560, 1440],
+    ["uhd", "desktop", "4K", 3840, 2160],
+    ["laptop", "desktop", "Laptop 16:10", 2560, 1600],
+  ].map(([id, device, name, w, h]) => ({ id, device, w, h, label: `${name} (${w} \u00d7 ${h})` }));
+
+  // Layout happens in logical units, then scales to the export size.
+  // tops/bottom keep clear of lockscreen clocks, docks and taskbars.
+  function getLayout({ device, w, h }) {
+    if (device === "phone") return { scale: w / 1170, marginX: 68, tops: [700, 670, 640], bottom: 290, cols: 1, gridCols: 2 };
+    if (device === "desktop") {
+      const scale = h / 1440;
+      return { scale, marginX: Math.round((w / scale) * 0.13), tops: [150], bottom: 110, cols: 3, gridCols: 3 };
+    }
+    if (w > h) return { scale: h / 1536, marginX: 150, tops: [350], bottom: 110, cols: 3, gridCols: 3 };
+    return { scale: w / 1536, marginX: 96, tops: [520], bottom: 160, cols: 2, gridCols: 2 };
+  }
+
   const LOCKSCREEN_PALETTES = [
     { id: "match_theme", label: "0. Match Extension Theme" },
     {
       id: "ateneo_blue",
       label: "1. Ateneo Royal Blue",
-      bgTop: "#041229",
-      bgBottom: "#092147",
-      cardBg: "rgba(17, 48, 94, 0.72)",
-      cardBorder: "rgba(56, 189, 248, 0.28)",
-      accent: "#0ea5e9",
-      accentText: "#031528",
-      textPrimary: "#f8fafc",
-      textSecondary: "#cbd5e1",
-      textMuted: "#7dd3fc",
+      bgTop: "#040f22",
+      bgBottom: "#11213c",
+      cardBg: "rgba(27, 43, 71, 0.86)",
+      cardBorder: "rgba(81, 191, 238, 0.28)",
+      accent: "#51bfee",
+      accentText: "#021620",
+      textPrimary: "#ebeff4",
+      textSecondary: "#bfc8d6",
+      textMuted: "#7bd0f9",
       isDark: true,
     },
     {
       id: "midnight_oled",
       label: "2. Midnight OLED Black",
       bgTop: "#000000",
-      bgBottom: "#090d16",
-      cardBg: "rgba(20, 24, 34, 0.85)",
-      cardBorder: "rgba(148, 163, 184, 0.22)",
-      accent: "#38bdf8",
-      accentText: "#041322",
-      textPrimary: "#f8fafc",
-      textSecondary: "#94a3b8",
-      textMuted: "#38bdf8",
+      bgBottom: "#0c0f17",
+      cardBg: "rgba(25, 29, 38, 0.86)",
+      cardBorder: "rgba(110, 189, 243, 0.24)",
+      accent: "#6ebdf3",
+      accentText: "#041622",
+      textPrimary: "#eceef4",
+      textSecondary: "#c0c7d6",
+      textMuted: "#86cdff",
       isDark: true,
     },
     {
       id: "emerald_gold",
       label: "3. Deep Emerald & Gold",
-      bgTop: "#031c16",
-      bgBottom: "#062e24",
-      cardBg: "rgba(10, 56, 45, 0.72)",
-      cardBorder: "rgba(52, 211, 153, 0.28)",
-      accent: "#fbbf24",
-      accentText: "#1c1202",
-      textPrimary: "#ecfdf5",
-      textSecondary: "#a7f3d0",
-      textMuted: "#34d399",
+      bgTop: "#01140d",
+      bgBottom: "#09281f",
+      cardBg: "rgba(20, 50, 40, 0.86)",
+      cardBorder: "rgba(235, 189, 87, 0.28)",
+      accent: "#ebbd57",
+      accentText: "#1b1202",
+      textPrimary: "#eaf0ee",
+      textSecondary: "#baccc5",
+      textMuted: "#7dd9ba",
       isDark: true,
     },
     {
       id: "jesuit_crimson",
       label: "4. Jesuit Crimson & Slate",
-      bgTop: "#1a060d",
-      bgBottom: "#2b0a16",
-      cardBg: "rgba(58, 16, 31, 0.72)",
-      cardBorder: "rgba(251, 113, 133, 0.28)",
-      accent: "#fb7185",
-      accentText: "#23050e",
-      textPrimary: "#fff1f2",
-      textSecondary: "#fecdd3",
-      textMuted: "#fda4af",
+      bgTop: "#1c080c",
+      bgBottom: "#34181d",
+      cardBg: "rgba(63, 34, 38, 0.86)",
+      cardBorder: "rgba(243, 144, 152, 0.28)",
+      accent: "#f39098",
+      accentText: "#210d0f",
+      textPrimary: "#f4eced",
+      textSecondary: "#d5c2c4",
+      textMuted: "#fea9af",
       isDark: true,
     },
     {
       id: "clean_light",
       label: "5. Clean Light Minimal",
-      bgTop: "#f1f5f9",
-      bgBottom: "#e2e8f0",
-      cardBg: "rgba(255, 255, 255, 0.88)",
-      cardBorder: "rgba(15, 23, 42, 0.12)",
-      accent: "#1d4ed8",
+      bgTop: "#f4f7fb",
+      bgBottom: "#e0e7f0",
+      cardBg: "rgba(252, 254, 255, 0.9)",
+      cardBorder: "rgba(15, 26, 41, 0.14)",
+      accent: "#244d9e",
       accentText: "#ffffff",
-      textPrimary: "#0f172a",
-      textSecondary: "#475569",
-      textMuted: "#1d4ed8",
+      textPrimary: "#101b2b",
+      textSecondary: "#414e60",
+      textMuted: "#244d9e",
       isDark: false,
     },
     {
       id: "amethyst_dusk",
       label: "6. Royal Amethyst Dusk",
-      bgTop: "#120924",
-      bgBottom: "#1e103c",
-      cardBg: "rgba(42, 23, 82, 0.74)",
-      cardBorder: "rgba(192, 132, 252, 0.28)",
-      accent: "#c084fc",
-      accentText: "#19072b",
-      textPrimary: "#faf5ff",
-      textSecondary: "#e9d5ff",
-      textMuted: "#d8b4fe",
+      bgTop: "#130a1f",
+      bgBottom: "#261b38",
+      cardBg: "rgba(48, 37, 67, 0.86)",
+      cardBorder: "rgba(200, 165, 240, 0.28)",
+      accent: "#c8a5f0",
+      accentText: "#170f20",
+      textPrimary: "#efedf3",
+      textSecondary: "#c9c4d4",
+      textMuted: "#d3b4f9",
       isDark: true,
     },
   ];
 
-  const COURSE_HUES = [205, 340, 42, 168, 265, 138, 18, 292, 190, 95];
+  // OKLCH hue angles, evenly spaced and ordered so consecutive courses are far apart.
+  const COURSE_HUES = [255, 39, 147, 327, 75, 183, 3, 291, 111, 219];
 
   const nonEmpty = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => clean(v)));
 
@@ -225,12 +251,14 @@
     const info = {
       themeAttr: id,
       isDark,
-      bg: pick("--ext-bg", "#ffffff", "#0f172a"),
-      surface: pick("--ext-surface", "#f8fafc", "#1e293b"),
-      border: pick("--ext-border", "#cbd5e1", "#334155"),
-      text: pick("--ext-text", "#0f172a", "#f1f5f9"),
-      muted: pick("--ext-muted", "#64748b", "#94a3b8"),
-      highlight: pick("--ext-highlight", "#0369a1", "#38bdf8"),
+      header: pick("--ext-header", "#002855", "#050b15"),
+      bg: pick("--ext-bg", "#fcfeff", "#0e1725"),
+      surface: pick("--ext-surface", "#f2f6fa", "#182231"),
+      surfaceHover: pick("--ext-surface-hover", "#e6ecf2", "#232e3e"),
+      border: pick("--ext-border", "#c8d2dd", "#303b4c"),
+      text: pick("--ext-text", "#0f1a29", "#e5eaf2"),
+      muted: pick("--ext-muted", "#414f61", "#afbbcc"),
+      highlight: pick("--ext-highlight", "#00527b", "#5bc4fc"),
     };
 
     if (!ExtensionTheme?.isDark) {
@@ -243,18 +271,18 @@
     const hue = COURSE_HUES[colorIndex % COURSE_HUES.length];
     if (!themeInfo.isDark) {
       return {
-        bg: `hsl(${hue}, 82%, 95%)`,
-        border: `hsl(${hue}, 72%, 40%)`,
-        outline: `hsl(${hue}, 60%, 80%)`,
-        title: `hsl(${hue}, 76%, 22%)`,
-        sub: `hsl(${hue}, 45%, 28%)`,
+        bg: `oklch(0.955 0.03 ${hue})`,
+        border: `oklch(0.52 0.13 ${hue})`,
+        outline: `oklch(0.85 0.06 ${hue})`,
+        title: `oklch(0.35 0.1 ${hue})`,
+        sub: `oklch(0.42 0.05 ${hue})`,
       };
     }
     return {
-      bg: `color-mix(in srgb, hsl(${hue}, 72%, 52%) 18%, ${themeInfo.surface})`,
-      border: `hsl(${hue}, 82%, 62%)`,
-      outline: `color-mix(in srgb, hsl(${hue}, 72%, 55%) 34%, ${themeInfo.border})`,
-      title: `hsl(${hue}, 90%, 78%)`,
+      bg: `color-mix(in oklab, oklch(0.65 0.12 ${hue}) 20%, ${themeInfo.surface})`,
+      border: `oklch(0.76 0.12 ${hue})`,
+      outline: `color-mix(in oklab, oklch(0.68 0.12 ${hue}) 34%, ${themeInfo.border})`,
+      title: `oklch(0.87 0.07 ${hue})`,
       sub: themeInfo.text,
     };
   }
@@ -264,22 +292,19 @@
       return LOCKSCREEN_PALETTES.find((p) => p.id === paletteId) || LOCKSCREEN_PALETTES[1];
     }
 
-    const bgRgb = parseCssColorToRgb(themeInfo.bg) || { r: 10, g: 20, b: 40 };
-    const surfRgb = parseCssColorToRgb(themeInfo.surface) || { r: 20, g: 35, b: 65 };
-    const hiRgb = parseCssColorToRgb(themeInfo.highlight) || { r: 56, g: 189, b: 248 };
-    const clamp = (v) => Math.max(0, Math.min(255, v));
+    const bgRgb = parseCssColorToRgb(themeInfo.bg) || { r: 14, g: 23, b: 37 };
+    const cardRgb = parseCssColorToRgb(themeInfo.isDark ? themeInfo.surface : themeInfo.bg) || bgRgb;
+    const hiRgb = parseCssColorToRgb(themeInfo.highlight) || { r: 91, g: 196, b: 252 };
 
-    const cardAlpha = themeInfo.isDark ? 0.78 : 0.92;
+    const cardAlpha = themeInfo.isDark ? 0.86 : 0.92;
     const borderAlpha = themeInfo.isDark ? 0.34 : 0.22;
 
     return {
       id: "match_theme",
       isDark: themeInfo.isDark,
-      bgTop: `rgb(${bgRgb.r}, ${bgRgb.g}, ${bgRgb.b})`,
-      bgBottom: `rgb(${clamp(surfRgb.r + (themeInfo.isDark ? 8 : -10))}, ${clamp(
-        surfRgb.g + (themeInfo.isDark ? 10 : -10)
-      )}, ${clamp(surfRgb.b + (themeInfo.isDark ? 14 : -10))})`,
-      cardBg: `rgba(${surfRgb.r}, ${surfRgb.g}, ${surfRgb.b}, ${cardAlpha})`,
+      bgTop: themeInfo.isDark ? themeInfo.header : themeInfo.surface,
+      bgBottom: themeInfo.isDark ? themeInfo.bg : themeInfo.surfaceHover,
+      cardBg: `rgba(${cardRgb.r}, ${cardRgb.g}, ${cardRgb.b}, ${cardAlpha})`,
       cardBorder: `rgba(${hiRgb.r}, ${hiRgb.g}, ${hiRgb.b}, ${borderAlpha})`,
       accent: themeInfo.highlight,
       accentText: themeInfo.isDark ? `rgb(${bgRgb.r}, ${bgRgb.g}, ${bgRgb.b})` : "#ffffff",
@@ -315,10 +340,10 @@
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.rect(-100, -100, 100000, 100000);
     roundRectPath(ctx, x, y, w, h, radius);
     ctx.clip("evenodd");
-    ctx.shadowColor = pal.isDark ? "rgba(0, 0, 0, 0.38)" : "rgba(15, 23, 42, 0.14)";
+    ctx.shadowColor = pal.isDark ? "rgba(0, 0, 0, 0.38)" : "rgba(10, 22, 40, 0.14)";
     ctx.shadowBlur = glass ? 34 : 24;
     ctx.shadowOffsetY = 8;
     roundRect(ctx, x, y, w, h, radius);
@@ -356,32 +381,36 @@
   const NOM = { row: 54, head: 62, pad: 14, gap: 22 };
   const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
-  const SAFE = { top: 700, topDense: 640, bottom: 290, headerH: 132 };
+  const SAFE = { headerH: 132 };
 
-  function planStack(days, byDay, bottomLimit) {
-    const heightAtOne =
-      days.reduce(
-        (sum, d) => sum + NOM.head + Math.max(1, (byDay.get(d.code) || []).length) * NOM.row + NOM.pad,
-        0
-      ) +
-      NOM.gap * Math.max(0, days.length - 1);
+  function planStack(groups, byDay, bottomLimit, tops, rowH) {
+    const tallest = Math.max(
+      ...groups.map(
+        (days) =>
+          days.reduce((sum, d) => sum + NOM.head + Math.max(1, (byDay.get(d.code) || []).length) * rowH + NOM.pad, 0) +
+          NOM.gap * (days.length - 1)
+      )
+    );
 
-    for (const topStart of [SAFE.top, 670, SAFE.topDense]) {
+    let plan;
+    for (const topStart of tops) {
       const bodyTop = topStart + SAFE.headerH;
-      const k = Math.min(1, (bottomLimit - bodyTop) / heightAtOne);
-      if (k >= 0.62 || topStart === SAFE.topDense) {
-        return { topStart, bodyTop, k: Math.max(0.4, k) };
-      }
+      const k = Math.min(1, (bottomLimit - bodyTop) / tallest);
+      plan = { topStart, bodyTop, k: Math.max(0.4, k) };
+      if (k >= 0.62) break;
     }
-    return { topStart: SAFE.topDense, bodyTop: SAFE.topDense + SAFE.headerH, k: 0.4 };
+    return plan;
   }
 
   function renderLockscreenCanvas(canvas, scheduleData, sessions, options) {
-    const W = 1170;
-    const H = 2532;
-    canvas.width = W;
-    canvas.height = H;
+    const format = FORMATS.find((f) => f.id === options.formatId) || FORMATS[0];
+    const layout = getLayout(format);
+    canvas.width = format.w;
+    canvas.height = format.h;
+    const W = format.w / layout.scale;
+    const H = format.h / layout.scale;
     const ctx = canvas.getContext("2d");
+    ctx.setTransform(layout.scale, 0, 0, layout.scale, 0, 0);
 
     const themeInfo = getActiveExtensionThemeInfo();
     const pal = resolveLockscreenPalette(options.paletteId, themeInfo);
@@ -406,9 +435,9 @@
       ctx.fillRect(0, 0, W, H);
     }
 
-    const marginX = 68;
+    const { marginX, tops } = layout;
     const contentW = W - marginX * 2;
-    const bottomLimit = H - SAFE.bottom;
+    const bottomLimit = H - layout.bottom;
 
     const activeDays = ALL_DAYS.filter((d) => sessions.some((s) => s.dayCode === d.code));
     const daysToDraw = activeDays.length ? activeDays : GRID_DAYS.slice(0, 5);
@@ -424,9 +453,16 @@
     }
 
     const isStack = !["matrix", "twocol"].includes(options.designId);
-    const stackPlan = isStack ? planStack(daysToDraw, byDay, bottomLimit) : null;
-    const dense = sessions.length > 16;
-    const topStart = isStack ? stackPlan.topStart : dense ? SAFE.topDense : SAFE.top;
+    const colCount = Math.min(layout.cols, daysToDraw.length);
+    const perCol = Math.ceil(daysToDraw.length / colCount);
+    const groups = Array.from({ length: colCount }, (_, i) => daysToDraw.slice(i * perCol, (i + 1) * perCol)).filter(
+      (g) => g.length
+    );
+    const colW = (contentW - NOM.gap * (groups.length - 1)) / groups.length;
+    const narrow = colW < 820;
+    const rowNom = narrow ? 86 : NOM.row;
+    const stackPlan = isStack ? planStack(groups, byDay, bottomLimit, tops, rowNom) : null;
+    const topStart = isStack ? stackPlan.topStart : sessions.length > 16 ? tops[tops.length - 1] : tops[0];
     const bodyTop = topStart + SAFE.headerH;
     const availH = bottomLimit - bodyTop;
 
@@ -461,7 +497,7 @@
     ctx.fillStyle = pal.textSecondary;
     ctx.font = `700 21px ${FONT}`;
     ctx.textAlign = "center";
-    ctx.fillText("KNIGHTKIT  \u00b7  ADDU SCHEDULE", W / 2, H - 244);
+    ctx.fillText("KNIGHTKIT  \u00b7  ADDU SCHEDULE", W / 2, H - layout.bottom + 46);
     ctx.restore();
 
     if (!sessions.length) {
@@ -549,7 +585,7 @@
     }
 
     if (options.designId === "twocol") {
-      const cols = 2;
+      const cols = layout.gridCols;
       const gap = 24;
       const colW = (contentW - gap) / cols;
       const rowsCount = Math.ceil(daysToDraw.length / cols);
@@ -625,10 +661,16 @@
     const fs = (n) => `${Math.max(13, Math.round(n * k))}px`;
     const isTimeline = options.designId === "timeline";
     let cursorY = stackPlan.bodyTop;
+    const colX = groups.map((_, g) => marginX + g * (colW + NOM.gap));
+    const placed = groups.flatMap((days, g) => days.map((day, i) => ({ day, g, first: i === 0 })));
 
-    for (const day of daysToDraw) {
+    for (const { day, g, first } of placed) {
+      if (first) cursorY = stackPlan.bodyTop;
+      // Within a card, the margin and width refer to its own column.
+      const marginX = colX[g];
+      const contentW = colW;
       const list = byDay.get(day.code) || [];
-      const cardH = px(NOM.head + Math.max(1, list.length) * NOM.row + NOM.pad);
+      const cardH = px(NOM.head + Math.max(1, list.length) * rowNom + NOM.pad);
 
       if (isTimeline) {
         const railX = marginX + 16;
@@ -669,15 +711,18 @@
 
       const leftOffset = isTimeline ? marginX + 44 : marginX + 32;
       const rightEdge = marginX + contentW - (isTimeline ? 8 : 32);
-      const codeX = leftOffset + px(235);
+      const codeX = narrow ? leftOffset : leftOffset + px(235);
       const instrX = leftOffset + px(425);
 
       list.forEach((s, idx) => {
-        const y = cursorY + px(NOM.head) + idx * px(NOM.row) + px(14);
+        const y = cursorY + px(NOM.head) + idx * px(rowNom) + px(14);
 
         ctx.fillStyle = pal.textSecondary;
         ctx.font = `500 ${fs(24)} ${FONT}`;
-        ctx.fillText(s.timeLabel, leftOffset, y);
+        if (narrow) {
+          const sub = options.showInstructor && s.instructor ? `${s.timeLabel} \u00b7 ${s.instructor}` : s.timeLabel;
+          ctx.fillText(truncateCanvasText(ctx, sub, rightEdge - leftOffset), leftOffset, y + px(32));
+        } else ctx.fillText(s.timeLabel, leftOffset, y);
 
         ctx.fillStyle = pal.textPrimary;
         ctx.font = `800 ${fs(26)} ${FONT}`;
@@ -686,7 +731,7 @@
         const pillW = px(122);
         const pillH = px(34);
 
-        if (options.showInstructor && s.instructor) {
+        if (!narrow && options.showInstructor && s.instructor) {
           ctx.fillStyle = pal.textSecondary;
           ctx.font = `500 ${fs(22)} ${FONT}`;
           const maxInstrW = rightEdge - instrX - (options.showRoom && s.room ? pillW + 16 : 10);
@@ -853,6 +898,12 @@
       : "match_theme";
     let showInstructor = prefs.showInstructor !== false;
     let showRoom = prefs.showRoom !== false;
+    let formatId = FORMATS.some((f) => f.id === prefs.formatId) ? prefs.formatId : "iphone";
+    const currentFormat = () => FORMATS.find((f) => f.id === formatId);
+    const chip = (attr, id, label, extra = "") =>
+      `<button type="button" class="addu-ls-preset" data-${attr}="${escAttr(id)}" aria-pressed="false">${extra}${esc(label)}</button>`;
+    const swatch = (p) =>
+      `<i class="addu-ls-swatch" style="background:linear-gradient(135deg, ${p.bgTop || "var(--ext-header)"} 50%, ${p.accent || "var(--ext-highlight)"} 50%)"></i>`;
 
     const sessions = expandSessions(schedule.classes);
     const sundaySessions = sessions.filter((s) => s.dayCode === "Su");
@@ -866,68 +917,51 @@
       <div class="addu-tf-modal addu-tf-modal--wide addu-tt-modal-shell" role="dialog" aria-modal="true" aria-labelledby="addu-tt-title">
         <div class="addu-tf-modal-header">
           <div>
-            <h3 id="addu-tt-title">Schedule \u2014 Weekly Timetable &amp; Lockscreen Wallpaper</h3>
+            <h3 id="addu-tt-title">Schedule</h3>
             <p>${
               subtitle
                 ? esc(subtitle)
-                : "Scan your enrollment to add your name, course and term here."
+                : "Scan your schedule first."
             }</p>
           </div>
           <button id="addu-tt-close" class="addu-tf-close-btn" aria-label="Close">\u2715</button>
         </div>
 
-        <div class="addu-tt-toolbar">
-          <div class="addu-tt-toolbar-group">
-            <label class="addu-tt-control-label">
-              <span>\uD83C\uDFA8 Design:</span>
-              <select id="addu-ls-design" class="addu-tf-select addu-tf-select--xs">
-                ${LOCKSCREEN_DESIGNS.map(
-                  (d) =>
-                    `<option value="${escAttr(d.id)}" ${d.id === lockscreenDesign ? "selected" : ""}>${esc(d.label)}</option>`
-                ).join("")}
-              </select>
-            </label>
-            <label class="addu-tt-control-label">
-              <span>\uD83D\uDCF1 Palette:</span>
-              <select id="addu-ls-palette" class="addu-tf-select addu-tf-select--xs">
-                ${LOCKSCREEN_PALETTES.map(
-                  (p) =>
-                    `<option value="${escAttr(p.id)}" ${p.id === lockscreenPalette ? "selected" : ""}>${esc(p.label)}</option>`
-                ).join("")}
-              </select>
-            </label>
-            <label class="addu-tt-check">
-              <input type="checkbox" id="addu-ls-instr" ${showInstructor ? "checked" : ""} />
-              <span>Instructor</span>
-            </label>
-            <label class="addu-tt-check">
-              <input type="checkbox" id="addu-ls-room" ${showRoom ? "checked" : ""} />
-              <span>Room</span>
-            </label>
-          </div>
+        <div class="addu-tt-tabs">
+          ${chip("tab", "timetable", "Timetable")}${chip("tab", "wallpaper", "Wallpaper")}
+        </div>
+        <div class="addu-tt-toolbar-group addu-tt-toggles">
+          <span>Show</span>
+          <label class="addu-tt-check"><input type="checkbox" id="addu-ls-instr" ${showInstructor ? "checked" : ""} /> Instructor</label>
+          <label class="addu-tt-check"><input type="checkbox" id="addu-ls-room" ${showRoom ? "checked" : ""} /> Room</label>
+        </div>
+        <div id="addu-tt-status" class="addu-tt-status" role="status" aria-live="polite"></div>
 
-          <div class="addu-tt-toolbar-group">
-            <button id="addu-ls-expand" class="addu-tf-btn">Full Preview</button>
-            <button id="addu-ls-download" class="addu-tf-btn addu-tf-btn--primary">Download Lockscreen PNG</button>
-            <label class="addu-tt-control-label" title="Weekly events repeat for ${SEMESTER_WEEKS} weeks from the first matching weekday on/after this date.">
-              <span>Sem. start:</span>
+        <section data-panel="timetable">
+          <div id="addu-tt-sunday"></div>
+          <div class="addu-tt-grid-card" id="addu-tt-grid-wrap"></div>
+          <div class="addu-tt-toolbar">
+            <label class="addu-tt-control-label" title="Repeats weekly for ${SEMESTER_WEEKS} weeks.">
+              <span>Semester starts</span>
               <input type="date" id="addu-ics-start" class="addu-tf-input-sm" value="${escAttr(defaultSemesterStart())}" />
             </label>
-            <button id="addu-tt-ics" class="addu-tf-btn">Download .ICS</button>
+            <button id="addu-tt-ics" class="addu-tf-btn addu-tf-btn--primary">Export calendar (.ics)</button>
           </div>
-        </div>
+        </section>
 
-        <div id="addu-tt-status" class="addu-tt-status" role="status" aria-live="polite"></div>
-        <div id="addu-tt-sunday"></div>
-
-        <div class="addu-tt-workspace">
-          <div class="addu-tt-grid-card" id="addu-tt-grid-wrap"></div>
-
-          <aside class="addu-ls-preview-pane">
-            <div class="addu-ls-preview-head">
-              <strong>Live Lockscreen Preview</strong>
-              <span>1170 \u00d7 2532 PNG</span>
-            </div>
+        <section class="addu-tt-workspace" data-panel="wallpaper" hidden>
+          <div class="addu-ls-controls">
+            <h4>Device</h4>
+            <div class="addu-ls-presets">${Object.entries(DEVICES).map(([id, l]) => chip("ls-device", id, l)).join("")}</div>
+            <select id="addu-ls-format" class="addu-tf-select" aria-label="Wallpaper size"></select>
+            <h4>Layout</h4>
+            <div class="addu-ls-presets">${LOCKSCREEN_DESIGNS.map((d) => chip("ls-design", d.id, d.short)).join("")}</div>
+            <h4>Colors</h4>
+            <div class="addu-ls-presets addu-ls-palettes">${LOCKSCREEN_PALETTES.map((p) => chip("ls-palette", p.id, p.label.replace(/^\d+\.\s*/, ""), swatch(p))).join("")}</div>
+            <button id="addu-ls-download" class="addu-tf-btn addu-tf-btn--primary">Download PNG</button>
+            <button id="addu-ls-expand" class="addu-tf-btn">Full preview</button>
+          </div>
+          <div class="addu-ls-preview-pane">
             <div class="addu-ls-phone-frame">
               <div class="addu-ls-phone-notch"></div>
               <div class="addu-ls-phone-clock">
@@ -936,14 +970,8 @@
               </div>
               <canvas id="addu-ls-preview-canvas" class="addu-ls-canvas"></canvas>
             </div>
-            <div class="addu-ls-presets" role="group" aria-label="Lockscreen design presets">
-              ${LOCKSCREEN_DESIGNS.map(
-                (d) =>
-                  `<button type="button" class="addu-ls-preset" data-ls-design="${escAttr(d.id)}" aria-pressed="${d.id === lockscreenDesign}" title="${escAttr(d.label)}">${esc(d.short)}</button>`
-              ).join("")}
-            </div>
-          </aside>
-        </div>
+          </div>
+        </section>
       </div>
     `;
     document.body.appendChild(overlay);
@@ -961,11 +989,13 @@
       Storage.set("addu_lockscreen_prefs", {
         designId: lockscreenDesign,
         paletteId: lockscreenPalette,
+        formatId,
         showInstructor,
         showRoom,
       });
 
     const canvasOptions = () => ({
+      formatId,
       designId: lockscreenDesign,
       paletteId: lockscreenPalette,
       showInstructor,
@@ -983,7 +1013,7 @@
             }</span>`
         )
         .join("");
-      $("#addu-tt-sunday").innerHTML = `<div class="addu-tt-sunday-banner"><span>Sunday classes (outside the Mon\u2013Sat grid):</span>${items}</div>`;
+      $("#addu-tt-sunday").innerHTML = `<div class="addu-tt-sunday-banner"><span>Sunday:</span>${items}</div>`;
     }
 
     const renderGrid = () => {
@@ -1023,7 +1053,12 @@
             return `
               <div class="addu-tt-course-block" style="${escAttr(style)}" title="${escAttr(tip)}">
                 <div class="addu-tt-block-top">
-                  <strong style="color:${escAttr(c.title)}">${esc(s.code)}</strong>
+                  <div class="addu-tt-block-identity">
+                    <strong style="color:${escAttr(c.title)}">${esc(s.code)}</strong>
+                    ${s.description && s.description.toUpperCase() !== s.code.toUpperCase()
+                      ? `<span class="addu-tt-subject-name" title="${escAttr(s.description)}">${esc(s.description)}</span>`
+                      : ""}
+                  </div>
                   ${showRoom && s.room ? `<span style="color:${escAttr(c.title)}">${esc(s.room)}</span>` : ""}
                 </div>
                 <div class="addu-tt-block-meta" style="color:${escAttr(c.sub)}">
@@ -1056,7 +1091,7 @@
         ${
           sessions.length
             ? ""
-            : `<div class="addu-tt-empty">No classes with a parsed day and time yet. Scan your enrollment first.</div>`
+            : `<div class="addu-tt-empty">No timed classes yet. Scan your schedule first.</div>`
         }`;
     };
 
@@ -1065,6 +1100,9 @@
     const updatePreview = () => {
       try {
         renderLockscreenCanvas(previewCanvas, schedule, sessions, canvasOptions());
+        const f = currentFormat();
+        phoneFrame?.setAttribute("data-device", f.device);
+        phoneFrame?.style.setProperty("--ratio", String(f.w / f.h));
         const pal = resolveLockscreenPalette(lockscreenPalette, getActiveExtensionThemeInfo());
         phoneFrame?.setAttribute("data-tone", pal.isDark ? "dark" : "light");
       } catch (err) {
@@ -1080,16 +1118,26 @@
     };
 
     const syncPresetChips = () => {
-      overlay.querySelectorAll("[data-ls-design]").forEach((btn) => {
-        btn.setAttribute("aria-pressed", String(btn.dataset.lsDesign === lockscreenDesign));
-      });
+      const { device } = currentFormat();
+      const active = { lsDesign: lockscreenDesign, lsPalette: lockscreenPalette, lsDevice: device };
+      for (const [key, value] of Object.entries(active)) {
+        overlay.querySelectorAll(".addu-ls-preset").forEach((btn) => {
+          if (btn.dataset[key]) btn.setAttribute("aria-pressed", String(btn.dataset[key] === value));
+        });
+      }
+      $("#addu-ls-format").innerHTML = FORMATS.filter((f) => f.device === device)
+        .map((f) => `<option value="${f.id}" ${f.id === formatId ? "selected" : ""}>${esc(f.label)}</option>`)
+        .join("");
+    };
+
+    const showTab = (name) => {
+      overlay.querySelectorAll("[data-panel]").forEach((el) => (el.hidden = el.dataset.panel !== name));
+      overlay.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === name)));
     };
 
     const setDesign = async (id) => {
       if (!LOCKSCREEN_DESIGNS.some((d) => d.id === id) || id === lockscreenDesign) return;
       lockscreenDesign = id;
-      const select = $("#addu-ls-design");
-      if (select) select.value = id;
       syncPresetChips();
       schedulePreview();
       await savePrefs();
@@ -1141,15 +1189,27 @@
 
     $("#addu-tt-close").onclick = cleanup;
 
-    $("#addu-ls-design").onchange = (e) => setDesign(e.target.value);
-    $("#addu-ls-palette").onchange = async (e) => {
-      lockscreenPalette = e.target.value;
+    const refresh = async () => {
+      syncPresetChips();
       schedulePreview();
       await savePrefs();
     };
-    overlay.querySelectorAll("[data-ls-design]").forEach((btn) => {
-      btn.onclick = () => setDesign(btn.dataset.lsDesign);
+    overlay.querySelectorAll(".addu-ls-preset").forEach((btn) => {
+      btn.onclick = () => {
+        const { tab, lsDesign, lsPalette, lsDevice } = btn.dataset;
+        if (tab) return showTab(tab);
+        if (lsDesign) return setDesign(lsDesign);
+        if (lsPalette) lockscreenPalette = lsPalette;
+        if (lsDevice && lsDevice !== currentFormat().device) formatId = FORMATS.find((f) => f.device === lsDevice).id;
+        refresh();
+      };
     });
+    $("#addu-ls-format").onchange = (e) => {
+      formatId = e.target.value;
+      refresh();
+    };
+    syncPresetChips();
+    showTab("timetable");
     $("#addu-ls-instr").onchange = async (e) => {
       showInstructor = e.target.checked;
       renderGrid();
@@ -1176,8 +1236,8 @@
             setStatus("Could not create the PNG.", "err");
             return;
           }
-          Utils.downloadBlob(blob, `KnightKit-Schedule-${lockscreenDesign}.png`);
-          setStatus("Lockscreen PNG downloaded.", "ok");
+          Utils.downloadBlob(blob, `KnightKit-Schedule-${lockscreenDesign}-${currentFormat().w}x${currentFormat().h}.png`);
+          setStatus("Wallpaper saved.", "ok");
         }, "image/png");
       } catch (err) {
         setStatus(`PNG export failed: ${err?.message || err}`, "err");
@@ -1195,7 +1255,7 @@
         lightbox.innerHTML = `
           <div class="addu-ls-lightbox-inner">
             <div class="addu-ls-lightbox-bar">
-              <strong>Lockscreen Wallpaper Preview (${esc(designLabel)})</strong>
+              <strong>${esc(designLabel)}, ${esc(currentFormat().label)}</strong>
               <div class="addu-ls-lightbox-actions">
                 <button type="button" id="addu-ls-lb-dl" class="addu-tf-btn addu-tf-btn--primary">Download PNG</button>
                 <button type="button" id="addu-ls-lb-close" class="addu-tf-close-btn" aria-label="Close preview">\u2715</button>
@@ -1212,7 +1272,7 @@
         lightbox.querySelector("#addu-ls-lb-close").onclick = () => lightbox.remove();
         lightbox.querySelector("#addu-ls-lb-dl").onclick = () => {
           const a = document.createElement("a");
-          a.download = `KnightKit-Schedule-${lockscreenDesign}.png`;
+          a.download = `KnightKit-Schedule-${lockscreenDesign}-${currentFormat().w}x${currentFormat().h}.png`;
           a.href = dataUrl;
           a.click();
         };
@@ -1223,14 +1283,14 @@
 
     $("#addu-tt-ics").onclick = () => {
       try {
-        if (!sessions.length) throw new Error("No classes with a parsed day and time to export.");
+        if (!sessions.length) throw new Error("No timed classes to export.");
         const { text, count } = buildIcsContent(schedule, sessions, {
           startDate: $("#addu-ics-start").value,
         });
-        if (!count) throw new Error("Nothing could be converted to calendar events.");
+        if (!count) throw new Error("Nothing to export.");
         Utils.downloadBlob(text, "KnightKit-Weekly-Schedule.ics", "text/calendar;charset=utf-8");
         setStatus(
-          `Exported ${count} weekly events (${SEMESTER_WEEKS} weeks). Import the file in Google Calendar \u2192 Settings \u2192 Import.`,
+          `Saved ${count} weekly events. Import the file into Google Calendar.`,
           "ok"
         );
       } catch (err) {

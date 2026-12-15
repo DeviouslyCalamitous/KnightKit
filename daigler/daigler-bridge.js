@@ -87,7 +87,9 @@
     return null;
   }
 
-  const termOf = (title) => (String(title || "").match(/\b(\d{4}-\d)-/) || [])[1] || "";
+  const renamedNodes = new WeakMap();
+  let courseStatus = { sisClasses: 0, matched: 0, renamed: 0, hidden: 0, lastRun: 0 };
+  let hiddenCourses = new Set();
 
   function findTitleNode(link) {
     const holder = link.querySelector(".multiline, .coursename-text") || link;
@@ -101,14 +103,24 @@
     return { holder, node: best };
   }
 
-  const renamedNodes = new WeakMap();
-  let courseStatus = { sisClasses: 0, matched: 0, renamed: 0, hidden: 0, lastRun: 0 };
-  let hiddenCourses = new Set();
+  async function loadHiddenCourses() {
+    const stored = await Storage.get(KEY_HIDDEN, []);
+    return new Set((Array.isArray(stored) ? stored : []).map(String));
+  }
+
+  async function loadReceipts() {
+    const stored = await Storage.get(KEY_RECEIPTS, []);
+    return Array.isArray(stored) ? stored.filter((r) => r && typeof r === "object") : [];
+  }
 
   async function loadSisClasses() {
     for (const key of ["addu_active_schedule", "addu_saved_schedule"]) {
       const data = Utils.normalizeSavedSchedule(await Storage.get(key, null));
-      if (data?.classes?.length) return data.classes;
+      if (!data?.classes?.length) continue;
+
+      // Carry the SIS term onto each class so a course from another semester is never matched to it.
+      const term = clean(data.semester || data.term);
+      return term ? data.classes.map((c) => (clean(c.term) ? c : { ...c, term })) : data.classes;
     }
     return [];
   }
@@ -120,9 +132,9 @@
     const next = { ...mirror, ...stored };
 
     for (const [key, value] of Object.entries(found)) {
-      const oldTerm = termOf(next[key]?.title);
-      const newTerm = termOf(value.title);
-      if (oldTerm && newTerm && newTerm < oldTerm) continue;
+      const oldRank = Utils.courseTermRank(next[key]?.title);
+      const newRank = Utils.courseTermRank(value.title);
+      if (oldRank && newRank && newRank < oldRank) continue;
       next[key] = value;
     }
 
@@ -153,13 +165,14 @@
     btn.type = "button";
     btn.className = "addu-tf-hide-course";
     btn.textContent = "Hide";
-    btn.title = "Hide this course from the dashboard";
-    btn.setAttribute("aria-label", "Hide this course from the dashboard");
+    btn.title = "Hide this course";
+    btn.setAttribute("aria-label", "Hide this course");
     btn.addEventListener("click", async (e) => {
       e.preventDefault();
       e.stopPropagation();
       try {
-        hiddenCourses.add(courseId);
+        // Re-read so courses hidden in another tab are not overwritten.
+        hiddenCourses = (await loadHiddenCourses()).add(courseId);
         await Storage.set(KEY_HIDDEN, [...hiddenCourses]);
         card.classList.add("addu-dg-hidden");
       } catch (err) {
@@ -172,8 +185,7 @@
 
   async function runCoursePass() {
     const sisClasses = await loadSisClasses();
-    const stored = await Storage.get(KEY_HIDDEN, []);
-    hiddenCourses = new Set((Array.isArray(stored) ? stored : []).map(String));
+    hiddenCourses = await loadHiddenCourses();
 
     const found = {};
     const matchedIds = new Set();
@@ -216,7 +228,8 @@
       const entry = { url: url.href, title: rawTitle, courseId };
       const normKey = subjectKeyOf(matched.subject);
       const existing = normKey ? found[normKey] : null;
-      if (normKey && (!existing || (existing.courseId !== courseId && termOf(rawTitle) > termOf(existing.title)))) {
+      const isNewerTerm = () => Utils.courseTermRank(rawTitle) > Utils.courseTermRank(existing.title);
+      if (normKey && (!existing || (existing.courseId !== courseId && isNewerTerm()))) {
         found[normKey] = entry;
       }
       const classCode = clean(matched.classCode || matched.code);
@@ -419,7 +432,7 @@
       if (!fresh.length) return 0;
       const before = await Storage.get(KEY_DEADLINES, []);
       const map = new Map(Utils.normalizeDeadlines(before).map((d) => [d.id, d]));
-      const receipts = (await Storage.get(KEY_RECEIPTS, [])) || [];
+      const receipts = await loadReceipts();
       const submitted = new Set(receipts.map((r) => safeActivity(r.url)?.id).filter(Boolean));
 
       const batch = new Map();
@@ -538,7 +551,7 @@
       .filter(Boolean);
 
     const receiptId = `${activity.id}|${submittedAt}`;
-    const stored = (await Storage.get(KEY_RECEIPTS, [])) || [];
+    const stored = await loadReceipts();
     const duplicate = stored.some(
       (r) =>
         r.id === receiptId ||

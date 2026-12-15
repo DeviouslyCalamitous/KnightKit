@@ -14,7 +14,7 @@
 
   const TO_SELECTORS = [
     "input[peoplekit-id]",
-    'input[aria-label*="To" i]',
+    'input[aria-label~="To" i]',
     'textarea[name="to"]',
     '[name="to"] input',
   ];
@@ -116,12 +116,14 @@
       toastEl.setAttribute("role", "status");
       toastEl.style.cssText =
         "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;max-width:90vw;" +
-        "padding:10px 14px;border-radius:8px;font:13px/1.4 Arial,sans-serif;color:#fff;" +
+        "padding:10px 14px;border-radius:8px;font:13px/1.4 Arial,sans-serif;" +
         "box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer";
       toastEl.title = "Click to dismiss";
       toastEl.addEventListener("click", () => toastEl.remove());
     }
-    toastEl.style.background = kind === "ok" ? "#166534" : "#92400e";
+    // Same solid status pairs as the extension themes; storage.js is not loaded on Gmail.
+    toastEl.style.background = kind === "ok" ? "#196537" : "#ecbd3a";
+    toastEl.style.color = kind === "ok" ? "#f8fbf9" : "#251807";
     toastEl.textContent = message;
     if (!toastEl.isConnected) document.body.appendChild(toastEl);
     clearTimeout(toastEl._hideTimer);
@@ -203,6 +205,10 @@
       toast(`This window isn't ${wanted}, your chosen sender. Nothing was filled; switch accounts.`, "warn");
       return;
     }
+
+    // Another Gmail tab may have used or replaced this request while we waited.
+    const latest = (await storageGet([PENDING_KEY]))[PENDING_KEY];
+    if (latest?.createdAt !== pending.createdAt) return;
 
     storageRemove(PENDING_KEY);
     const root = composeRoot(toInput);

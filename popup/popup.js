@@ -8,7 +8,7 @@
     const el = $("next-class-content");
     if (el) {
       el.innerHTML =
-        '<div class="empty-title">Extension files failed to load</div><div class="empty-sub">Reload the extension from chrome://extensions.</div>';
+        '<div class="empty-title">Failed to load</div><div class="empty-sub">Reload the extension from chrome://extensions.</div>';
     }
     return;
   }
@@ -19,8 +19,9 @@
   const DEADLINES_KEY = "addu_deadlines";
   const THEME_CACHE_KEY = "addu_popup_theme_cache";
 
-  const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const DAY_IDX = { Su: 0, M: 1, T: 2, W: 3, Th: 4, F: 5, Sa: 6 };
+  // Indexed like Date#getUTCDay().
+  const WEEK = ["Su", ...Utils.DAY_ORDER];
+  const dayName = (idx) => Utils.DAY_NAMES[WEEK[idx]];
 
   const URGENT_MS = 6 * 3600 * 1000;
   const SOON_MS = 24 * 3600 * 1000;
@@ -30,9 +31,8 @@
   let hasClasses = false;
   let lastClassKey = null;
   let deadlines = [];
-  let tickTimer = null;
   let deadlinesPainted = false;
-  const unsubscribers = [];
+  let loadFailed = false;
 
   try {
     const cached = localStorage.getItem(THEME_CACHE_KEY);
@@ -44,18 +44,12 @@
     }
   } catch {}
 
-  function syncSelectedChip() {
-    const current = ExtensionTheme.getTheme();
-    document.querySelectorAll("[data-ext-theme-opt]").forEach((chip) => {
-      chip.classList.toggle("is-selected", chip.dataset.extThemeOpt === current);
-    });
-  }
-
   function renderThemePicker() {
     const grid = $("theme-grid");
+    const current = ExtensionTheme.getTheme();
     grid.innerHTML = ExtensionTheme.THEMES.map(
       (t) => `
-      <button type="button" class="theme-chip" data-ext-theme-opt="${escAttr(t.id)}">
+      <button type="button" class="theme-chip${t.id === current ? " is-selected" : ""}" data-ext-theme-opt="${escAttr(t.id)}">
         <span class="theme-swatch" style="background:${escAttr(t.swatch)}"></span>
         <span>${esc(t.name)}</span>
       </button>`
@@ -64,17 +58,13 @@
     grid.querySelectorAll(".theme-chip").forEach((btn) => {
       btn.addEventListener("click", () => ExtensionTheme.setTheme(btn.dataset.extThemeOpt));
     });
-    syncSelectedChip();
   }
 
-  unsubscribers.push(
-    ExtensionTheme.onChange(({ theme }) => {
-      try {
-        localStorage.setItem(THEME_CACHE_KEY, theme);
-      } catch {}
-      syncSelectedChip();
-    })
-  );
+  ExtensionTheme.onChange(({ theme }) => {
+    try {
+      localStorage.setItem(THEME_CACHE_KEY, theme);
+    } catch {}
+  });
 
   const pad2 = (n) => String(n).padStart(2, "0");
 
@@ -115,8 +105,8 @@
       const instructor = clean(cls.instructor);
 
       for (const slot of cls.slots || []) {
-        const dayIdx = DAY_IDX[slot.day];
-        if (dayIdx === undefined || !Number.isFinite(slot.startMins) || !Number.isFinite(slot.endMins)) continue;
+        const dayIdx = WEEK.indexOf(slot.day);
+        if (dayIdx === -1 || !Number.isFinite(slot.startMins) || !Number.isFinite(slot.endMins)) continue;
 
         const id = `${code}|${slot.day}|${slot.startMins}|${slot.endMins}`;
         if (seen.has(id)) continue;
@@ -178,7 +168,7 @@
       if (list.length) {
         next = {
           session: list[0],
-          label: offset === 1 ? "Tomorrow" : offset === 7 ? `Next ${DAY_NAMES[dayIdx]}` : DAY_NAMES[dayIdx],
+          label: offset === 1 ? "Tomorrow" : offset === 7 ? `Next ${dayName(dayIdx)}` : dayName(dayIdx),
         };
       }
     }
@@ -216,8 +206,8 @@
       label.textContent = "NEXT CLASS";
       setPill("");
       content.innerHTML = `
-        <div class="empty-title">No schedule synced yet</div>
-        <div class="empty-sub">Open SIS My Enrollment and click Re-Scan Schedule.</div>`;
+        <div class="empty-title">No schedule yet</div>
+        <div class="empty-sub">Open SIS My Enrollment and tap Scan Schedule.</div>`;
       return;
     }
 
@@ -225,15 +215,15 @@
       label.textContent = "NEXT CLASS";
       setPill("");
       content.innerHTML = `
-        <div class="empty-title">No timed classes found</div>
-        <div class="empty-sub">Click Re-Scan Schedule on your SIS enrollment page.</div>`;
+        <div class="empty-title">No timed classes</div>
+        <div class="empty-sub">Rescan on SIS My Enrollment.</div>`;
       return;
     }
 
     if (state.active) {
       const a = state.active;
       const later = state.today.filter((s) => s.startSec > a.startSec).slice(0, 3);
-      label.textContent = state.kind === "ongoing" ? "IN PROGRESS NOW" : "NEXT CLASS TODAY";
+      label.textContent = state.kind === "ongoing" ? "NOW" : "NEXT CLASS";
       setPill(pillTextFor(state, clock), state.kind === "ongoing");
 
       content.innerHTML = `
@@ -263,17 +253,19 @@
     setPill("");
     const n = state.next;
     content.innerHTML = `
-      <div class="empty-title">${state.kind === "done" ? "No more classes today" : `No classes today (${esc(DAY_NAMES[clock.dayIdx])})`}</div>
+      <div class="empty-title">${state.kind === "done" ? "No more classes today" : "No classes today"}</div>
       <div class="empty-sub">${
         n
-          ? `Next up (${esc(n.label)}): <strong>${esc(n.session.code)}</strong> · ${esc(n.session.timeLabel)}${
+          ? `${esc(n.label)}: <strong>${esc(n.session.code)}</strong> · ${esc(n.session.timeLabel)}${
               n.session.room ? ` (${esc(n.session.room)})` : ""
             }`
-          : "Enjoy your free day."
+          : "Nothing scheduled this week."
       }</div>`;
   }
 
   function updateClassCard(clock) {
+    // Keep the read-error message until a new schedule arrives.
+    if (loadFailed) return;
     const state = computeClassState(clock);
     if (state.key !== lastClassKey) {
       const firstPaint = lastClassKey === null;
@@ -299,7 +291,7 @@
     const upcoming = deadlines.filter((d) => d.dueMs === null || d.dueMs > now);
 
     if (!upcoming.length) {
-      container.innerHTML = `<div class="empty-sub">No synced deadlines yet.</div>`;
+      container.innerHTML = `<div class="empty-sub">Nothing due yet.</div>`;
       return;
     }
 
@@ -353,16 +345,6 @@
     updateDeadlineTicks(now);
   }
 
-  function teardown() {
-    if (tickTimer) clearInterval(tickTimer);
-    tickTimer = null;
-    unsubscribers.splice(0).forEach((fn) => {
-      try {
-        fn();
-      } catch {}
-    });
-  }
-
   async function openOrFocusUrl(targetUrl, matchPattern) {
     try {
       const tabs = await chrome.tabs.query({ url: matchPattern });
@@ -404,26 +386,26 @@
       setSchedule(schedule);
       setDeadlines(rawDeadlines);
     } catch {
+      loadFailed = true;
       $("next-class-content").innerHTML = `
-        <div class="empty-title">Unable to read saved schedule</div>
-        <div class="empty-sub">Open SIS My Enrollment and click Re-Scan Schedule.</div>`;
+        <div class="empty-title">Can't read saved schedule</div>
+        <div class="empty-sub">Open SIS My Enrollment and scan.</div>`;
     }
 
     tick();
-    tickTimer = setInterval(tick, 1000);
+    setInterval(tick, 1000);
 
-    unsubscribers.push(
-      Storage.onChanged(
-        (changes) => {
-          if (changes[SCHEDULE_KEY]) setSchedule(changes[SCHEDULE_KEY].newValue ?? null);
-          if (changes[DEADLINES_KEY]) setDeadlines(changes[DEADLINES_KEY].newValue ?? []);
-          tick();
-        },
-        { keys: [SCHEDULE_KEY, DEADLINES_KEY] }
-      )
+    Storage.onChanged(
+      (changes) => {
+        if (changes[SCHEDULE_KEY]) {
+          loadFailed = false;
+          setSchedule(changes[SCHEDULE_KEY].newValue ?? null);
+        }
+        if (changes[DEADLINES_KEY]) setDeadlines(changes[DEADLINES_KEY].newValue ?? []);
+        tick();
+      },
+      { keys: [SCHEDULE_KEY, DEADLINES_KEY] }
     );
-
-    window.addEventListener("pagehide", teardown, { once: true });
   }
 
   init();

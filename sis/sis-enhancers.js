@@ -86,13 +86,14 @@
 
   async function injectDaiglerAndEmailLinks(compiledClasses, meta) {
     const daiglerMap = await readCourseMap();
+    const remainingClasses = new Set(Array.isArray(compiledClasses) ? compiledClasses : []);
+    document.querySelectorAll(".addu-tf-daigler-link, .addu-tf-mail-btn").forEach((link) => link.remove());
 
     for (const target of TeacherFinder.findScheduleTargets()) {
       try {
-        const cls = TeacherFinder.matchClass(target, compiledClasses);
+        const cls = TeacherFinder.matchClass(target, [...remainingClasses]);
         if (!cls) continue;
-
-        target.subjectCell.querySelector(".addu-tf-daigler-link")?.remove();
+        remainingClasses.delete(cls);
 
         const classCode = clean(cls.classCode || cls.code || target.classCode);
         const normSubj = target.subject.toUpperCase().replace(/\s+/g, "");
@@ -132,7 +133,7 @@
         mailBtn.rel = "noopener noreferrer";
         mailBtn.className = "addu-tf-mail-btn";
         mailBtn.textContent = "✉";
-        mailBtn.title = `Compose email to "${searchName}" in AdDU Gmail`;
+        mailBtn.title = `Email ${searchName}`;
 
         const storePending = async () => {
           await Storage.set("addu_pending_gmail_recipient", {
@@ -252,13 +253,13 @@
 
     if (registeredOnly) {
       const purge = parsePurgeDeadline();
-      let label = "REGISTERED, not yet ENROLLED — payment pending";
+      let label = "Unpaid \u2014 not yet enrolled";
       if (purge) {
         const remaining = purge.ms - Date.now();
         if (purge.hasTime) {
-          label += remaining > 0 ? ` — purge in ~${fmtRemaining(remaining)}` : " — purge deadline has passed";
+          label += remaining > 0 ? ` \u2014 purge in ~${fmtRemaining(remaining)}` : " \u2014 purge deadline passed";
         } else {
-          label += ` — purge date ${fmtManilaDate(purge.ms)}`;
+          label += ` \u2014 purge ${fmtManilaDate(purge.ms)}`;
         }
       }
       return {

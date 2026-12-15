@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "KnightKit — AdDU SIS & Daigler25 Toolkit",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "minimum_chrome_version": "114",
   "description": "All-in-one toolkit for Ateneo de Davao students: SIS professor lookup, QPI & Honors simulator, schedule grid, and Daigler25 tools.",
   "icons": {
@@ -14,7 +14,8 @@
   "host_permissions": [
     "https://sis.addu.edu.ph/*",
     "https://daigler25.addu.edu.ph/*",
-    "https://mail.google.com/*"
+    "https://mail.google.com/*",
+    "https://knightkit-catalog-proxy.deviouslycalamitous.workers.dev/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -29,12 +30,6 @@
       "128": "icon128.png"
     }
   },
-  "web_accessible_resources": [
-    {
-      "resources": ["data/addu_full_catalog.json"],
-      "matches": ["https://sis.addu.edu.ph/*"]
-    }
-  ],
   "content_scripts": [
     {
       "matches": ["https://sis.addu.edu.ph/*"],

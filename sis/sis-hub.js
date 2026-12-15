@@ -34,13 +34,13 @@
   const HTTPS_RE = /^https:\/\//i;
 
   const TOOLS = [
-    { id: "viz", icon: "📅", title: "Schedule & Lockscreen", desc: "Weekly timetable, calendar file and wallpaper" },
-    { id: "campus", icon: "🏫", title: "Rooms & Hangouts", desc: "Find vacant rooms and shared free time" },
-    { id: "qpi", icon: "🎓", title: "QPI & Honors Sim", desc: "Try grades against DL, PL and Latin honors" },
-    { id: "daigler", icon: "📚", title: "Open in Daigler", desc: "Jump to your Daigler25 course pages" },
-    { id: "deadlines", icon: "⏰", title: "Due Soon Deadlines", desc: "Upcoming work collected from Daigler25" },
+    { id: "viz", icon: "📅", title: "Schedule", desc: "Timetable, calendar, wallpaper" },
+    { id: "campus", icon: "🏫", title: "Rooms & Hangouts", desc: "Vacant rooms, shared free time" },
+    { id: "qpi", icon: "🎓", title: "QPI & Honors", desc: "Try grades, see Dean's List & Latin honors" },
+    { id: "daigler", icon: "📚", title: "Daigler Courses", desc: "Jump to your course pages" },
+    { id: "deadlines", icon: "⏰", title: "Due Soon", desc: "Upcoming work from Daigler25" },
   ];
-  const VIEW_TITLES = { settings: "Settings", daigler: "Open in Daigler", deadlines: "Due Soon Deadlines" };
+  const VIEW_TITLES = { settings: "Settings", daigler: "Daigler Courses", deadlines: "Due Soon" };
 
   const HUB_CSS = `
     #addu-tf-panel { display: flex; flex-direction: column; max-height: calc(100vh - 36px); }
@@ -71,7 +71,6 @@
     #addu-tf-panel .addu-hub-note.is-ok { background: var(--ext-ok-bg); color: var(--ext-ok-text); }
     #addu-tf-panel .addu-hub-note.is-warn { background: var(--ext-warn-bg); color: var(--ext-warn-text); }
     #addu-tf-panel .addu-hub-note.is-err { background: var(--ext-bad-bg); color: var(--ext-bad-text); }
-    #addu-tf-panel.is-minimized .addu-hub-note { display: none; }
   `;
 
   const DENY_PATH_RE =
@@ -117,15 +116,27 @@
   function watchQpiPulses() {
     if (reducedMotion() || !document.body) return;
     let attached = null;
+    let attachedObserver = null;
+    let frame = 0;
 
-    const attach = (shell) => {
+    const detach = () => {
+      attachedObserver?.disconnect();
+      attachedObserver = null;
+      attached = null;
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    };
+
+    const attach = () => {
+      const shell = document.querySelector(".addu-qpi-shell");
+      if (!shell) return;
       if (attached === shell) return;
+      detach();
       attached = shell;
       const armedAt = Date.now() + 500;
       const pending = new Set();
-      let frame = 0;
 
-      new MutationObserver((mutations) => {
+      attachedObserver = new MutationObserver((mutations) => {
         if (Date.now() < armedAt) return;
         for (const m of mutations) {
           const node = m.target.nodeType === Node.TEXT_NODE ? m.target.parentElement : m.target;
@@ -139,13 +150,13 @@
             pending.clear();
           });
         }
-      }).observe(shell, { childList: true, characterData: true, subtree: true });
+      });
+      attachedObserver.observe(shell, { childList: true, characterData: true, subtree: true });
     };
 
-    new MutationObserver(() => {
-      const shell = document.querySelector(".addu-qpi-shell");
-      if (shell) attach(shell);
-    }).observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("addu-qpi-modal-open", attach);
+    document.addEventListener("addu-qpi-modal-close", detach);
+    attach();
   }
 
   function panelHtml(purgeInfo, theme) {
@@ -156,11 +167,11 @@
       <div class="addu-tf-header">
         <div class="addu-tf-title-group">
           <span class="addu-tf-crest"></span>
-          <span class="addu-tf-title">KnightKit · SIS</span>
+          <span class="addu-tf-title">KnightKit</span>
         </div>
         <div class="addu-tf-head-actions">
           <button type="button" class="addu-tf-icon-btn" id="addu-hub-settings" title="Settings" aria-label="Settings" aria-pressed="false">⚙️</button>
-          <button type="button" class="addu-tf-icon-btn" id="addu-tf-min" title="Minimize" aria-label="Minimize">−</button>
+          <button type="button" class="addu-tf-icon-btn" id="addu-tf-min" title="Close" aria-label="Close">✕</button>
         </div>
       </div>
       <p class="addu-hub-note" id="addu-hub-note" role="status" hidden></p>
@@ -176,12 +187,12 @@
             purgeInfo?.isUnpaid
               ? `<div class="addu-tf-alert-banner">
                   <span>⚠ ${esc(purgeInfo.label)}</span>
-                  <a href="${escAttr(payUrl)}" target="_blank" rel="noopener noreferrer">Pay Now ↗</a>
+                  <a href="${escAttr(payUrl)}" target="_blank" rel="noopener noreferrer">Pay ↗</a>
                 </div>`
               : ""
           }
           <div id="addu-tf-ledger-slot"></div>
-          <button type="button" class="addu-tf-primary-btn" id="addu-tf-scan-btn">Scan My Enrollment Schedule</button>
+          <button type="button" class="addu-tf-primary-btn" id="addu-tf-scan-btn">Scan Schedule</button>
           <div class="addu-tf-progress-wrap" id="addu-tf-progress">
             <div class="addu-tf-progress-track"><div class="addu-tf-progress-bar" id="addu-tf-bar"></div></div>
             <div class="addu-tf-status-text">
@@ -193,9 +204,9 @@
             <div class="addu-tf-summary-top">
               <span class="addu-tf-compiled-badge">
                 <svg class="addu-tf-check-svg" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                <span id="addu-tf-summary-label">Schedule Compiled</span>
+                <span id="addu-tf-summary-label">Scan complete</span>
               </span>
-              <button type="button" class="addu-tf-copy-btn" id="addu-tf-copy">Copy List</button>
+              <button type="button" class="addu-tf-copy-btn" id="addu-tf-copy">Copy</button>
             </div>
             <div class="addu-tf-stats" id="addu-tf-stats"></div>
           </div>
@@ -213,7 +224,7 @@
 
         <div class="addu-hub-view" data-view="settings" hidden>
           <fieldset>
-            <legend>Color theme</legend>
+            <legend>Theme</legend>
             <div class="addu-tf-theme-grid">
               ${ExtensionTheme.THEMES.map(
                 (t) => `
@@ -227,25 +238,25 @@
           </fieldset>
 
           <fieldset class="addu-hub-stack">
-            <legend>Gmail sender account</legend>
-            <select id="addu-mail-sender" class="addu-tf-select addu-tf-select--xs" aria-label="Gmail sender account">
-              <option value="">Auto-detect my AdDU address</option>
+            <legend>Email sender</legend>
+            <select id="addu-mail-sender" class="addu-tf-select addu-tf-select--xs" aria-label="Email sender">
+              <option value="">Auto-detect</option>
               <option value="0">Google account 0</option>
               <option value="1">Google account 1</option>
               <option value="2">Google account 2</option>
-              <option value="custom">Custom @addu.edu.ph address</option>
+              <option value="custom">Custom address</option>
             </select>
             <input id="addu-mail-custom" type="email" class="addu-tf-input-xs" placeholder="yourname@addu.edu.ph"
-              aria-label="Custom AdDU e-mail address" hidden />
+              aria-label="Custom AdDU email address" hidden />
           </fieldset>
 
           <fieldset class="addu-hub-stack">
             <legend>Privacy blur</legend>
             <label class="addu-tf-blur-opt">
               <input type="checkbox" id="addu-hub-blur-master" ${Privacy.isEnabled() ? "checked" : ""} />
-              <strong>Blur sensitive fields (Alt+B)</strong>
+              <strong>Blur private info (Alt+B)</strong>
             </label>
-            <button type="button" class="addu-tf-btn addu-tf-btn--xs" id="addu-hub-blur-all">Toggle All</button>
+            <button type="button" class="addu-tf-btn addu-tf-btn--xs" id="addu-hub-blur-all">All on</button>
             ${Privacy.FILTER_LABELS.map(
               (item) => `
               <label class="addu-tf-blur-opt">
@@ -256,8 +267,8 @@
           </fieldset>
 
           <fieldset class="addu-hub-stack">
-            <legend>Academic archive</legend>
-            <button type="button" class="addu-tf-btn addu-tf-btn--primary" data-export="json">Export Enriched JSON</button>
+            <legend>Export</legend>
+            <button type="button" class="addu-tf-btn addu-tf-btn--primary" data-export="json">Export JSON</button>
             <button type="button" class="addu-tf-btn" data-export="csv">Export CSV</button>
           </fieldset>
         </div>
@@ -333,34 +344,12 @@
     on($("#addu-hub-back"), "click", "Back", () => showView("main"));
     on(settingsBtn, "click", "Settings", async (ev) => {
       if (currentView === "settings") return showView("main");
-      if (panel.classList.contains("is-minimized")) $("#addu-tf-min").click();
       openView("settings", ev.currentTarget);
       await loadSender();
     });
     panel.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape" && currentView !== "main") showView("main");
     });
-
-    let collapseTimer = null;
-    $("#addu-tf-min").onclick = () => {
-      const minBtn = $("#addu-tf-min");
-      clearTimeout(collapseTimer);
-      const willMinimize = !panel.classList.contains("is-minimized");
-
-      if (willMinimize && !reducedMotion()) {
-        panel.classList.add("is-collapsing");
-        minBtn.textContent = "+";
-        collapseTimer = setTimeout(() => {
-          panel.classList.remove("is-collapsing");
-          panel.classList.add("is-minimized");
-        }, 170);
-        return;
-      }
-
-      panel.classList.remove("is-collapsing");
-      panel.classList.toggle("is-minimized", willMinimize);
-      minBtn.textContent = willMinimize ? "+" : "−";
-    };
 
     $$("[data-ext-theme-opt]").forEach((btn) => {
       on(btn, "click", "Theme change", () => ExtensionTheme.setTheme(btn.dataset.extThemeOpt));
@@ -390,19 +379,19 @@
     async function saveSender(value) {
       if (!(await Storage.set(SENDER_KEY, value))) throw new Error("Storage unavailable — reload the page.");
       if (latestCompiled.length) await SisEnhancers.injectDaiglerAndEmailLinks(latestCompiled, meta);
-      note("Gmail sender saved.");
+      note("Saved.");
     }
 
-    on(senderSelect, "change", "Gmail sender", async () => {
+    on(senderSelect, "change", "Email sender", async () => {
       const custom = senderSelect.value === "custom";
       customInput.hidden = !custom;
       if (!custom) return saveSender(senderSelect.value);
       customInput.focus();
     });
-    on(customInput, "change", "Gmail sender", async () => {
+    on(customInput, "change", "Email sender", async () => {
       const value = clean(customInput.value);
       if (!ADDU_EMAIL_RE.test(value)) {
-        note("Enter an address ending in @addu.edu.ph. Nothing was saved.", "warn");
+        note("Use an @addu.edu.ph address.", "warn");
         return;
       }
       await saveSender(value);
@@ -416,7 +405,7 @@
       const current = Privacy.getFilters();
       master.checked = Privacy.isEnabled();
       $$("[data-blur-filter]").forEach((cb) => (cb.checked = Boolean(current[cb.dataset.blurFilter])));
-      toggleAll.textContent = allFiltersOn(current) ? "Untoggle All" : "Toggle All";
+      toggleAll.textContent = allFiltersOn(current) ? "All off" : "All on";
     };
     syncPrivacy();
     Storage.onChanged(syncPrivacy, { keys: ["addu_privacy_blur", "addu_privacy_filters"] });
@@ -440,26 +429,21 @@
       const format = btn.dataset.export;
       on(btn, "click", `${format.toUpperCase()} export`, async () => {
         await SisEnhancers.exportAcademicArchive(format);
-        note(`${format.toUpperCase()} exported to your downloads.`);
+        note(`${format.toUpperCase()} saved to downloads.`);
       });
     });
 
-    const showSummary = async (counts, compiledRows, fromCache, info = {}) => {
+    const showSummary = async (counts, compiledRows, fromCache) => {
       latestCompiled = compiledRows;
       scanBtn.disabled = false;
-      scanBtn.textContent = "Re-Scan Schedule";
+      scanBtn.textContent = "Rescan";
       progressWrap.classList.remove("is-active");
-      $("#addu-tf-summary-label").textContent = fromCache ? "Saved Schedule Loaded" : "Schedule Compiled";
+      $("#addu-tf-summary-label").textContent = fromCache ? "Saved schedule" : "Scan complete";
 
       $("#addu-tf-stats").innerHTML = `
         <span class="addu-tf-stat-chip addu-tf-stat-chip--ok">${Number(counts.confirmed) || 0} Confirmed</span>
         ${counts.estimated ? `<span class="addu-tf-stat-chip addu-tf-stat-chip--est">${Number(counts.estimated)} Estimated</span>` : ""}
-        ${counts.tba ? `<span class="addu-tf-stat-chip addu-tf-stat-chip--tba">${Number(counts.tba)} TBA</span>` : ""}
-        ${
-          info?.liveErrors
-            ? `<span class="addu-tf-stat-chip addu-tf-stat-chip--tba" title="Live SIS lookups failed; results rely on the bundled catalog. Re-scan to retry.">Live SIS unreachable</span>`
-            : ""
-        }`;
+        ${counts.tba ? `<span class="addu-tf-stat-chip addu-tf-stat-chip--tba">${Number(counts.tba)} TBA</span>` : ""}`;
 
       const svg = summaryBox.querySelector(".addu-tf-check-svg");
       if (svg) svg.parentNode.replaceChild(svg.cloneNode(true), svg);
@@ -479,11 +463,11 @@
           },
           onStart(total) {
             scanBtn.disabled = true;
-            scanBtn.textContent = "Scanning SIS...";
+            scanBtn.textContent = "Scanning…";
             summaryBox.classList.remove("is-visible");
             progressWrap.classList.add("is-active");
             progressBar.style.width = "5%";
-            statusLabel.textContent = "Initializing...";
+            statusLabel.textContent = "Starting…";
             statusCount.textContent = `0/${total}`;
           },
           onProgress(done, total, msg) {
@@ -495,7 +479,7 @@
         });
       } catch (err) {
         scanBtn.disabled = false;
-        scanBtn.textContent = "Scan My Enrollment Schedule";
+        scanBtn.textContent = "Scan Schedule";
         progressWrap.classList.remove("is-active");
         throw err;
       }
@@ -508,7 +492,7 @@
         .join("\n");
       await navigator.clipboard.writeText(text);
       copyBtn.textContent = "Copied!";
-      setTimeout(() => (copyBtn.textContent = "Copy List"), 1600);
+      setTimeout(() => (copyBtn.textContent = "Copy"), 1600);
     });
 
     async function getScheduleForTools() {
@@ -533,25 +517,25 @@
       async viz() {
         const { classes, meta: toolMeta } = await getScheduleForTools();
         if (!classes.length) return note("Scan your schedule first.", "warn");
-        if (!AC.Visualizer?.openModal) throw new Error("Schedule module did not load. Reload the page.");
+        if (!AC.Visualizer?.openModal) throw new Error("Schedule tool didn't load. Reload the page.");
         await AC.Visualizer.openModal(classes, toolMeta);
       },
       async campus() {
-        if (!AC.CampusTools?.openModal) throw new Error("Campus Tools did not load. Reload the page.");
+        if (!AC.CampusTools?.openModal) throw new Error("Rooms tool didn't load. Reload the page.");
         const { classes, meta: toolMeta } = await getScheduleForTools();
         await AC.CampusTools.openModal(classes, toolMeta);
       },
       async qpi() {
-        if (!AC.QpiSimulator?.openModal) throw new Error("QPI module did not load. Reload the page.");
+        if (!AC.QpiSimulator?.openModal) throw new Error("QPI tool didn't load. Reload the page.");
         await AC.QpiSimulator.openModal();
       },
       async daigler(trigger) {
         const courses = await SisEnhancers.listDaiglerCourseLinks();
         $('[data-view="daigler"]').innerHTML =
-          linkRow(DAIGLER_HOME, "🏠", "Daigler25 home", "Open the dashboard") +
+          linkRow(DAIGLER_HOME, "🏠", "Daigler25 home", "Dashboard") +
           (courses.length
-            ? courses.map((c) => linkRow(c.url, "📘", c.title || "Course", "Open course page")).join("")
-            : `<p class="addu-tf-muted">No courses saved yet. Open your Daigler25 dashboard once, then come back.</p>`);
+            ? courses.map((c) => linkRow(c.url, "📘", c.title || "Course", "Open course")).join("")
+            : `<p class="addu-tf-muted">No courses yet. Visit your Daigler25 dashboard first.</p>`);
         openView("daigler", trigger);
       },
       async deadlines(trigger) {
@@ -563,7 +547,7 @@
           ? due
               .map((d) => linkRow(d.url, "⏰", d.title, [d.course, d.dueLabel || "No due date"].filter(Boolean).join(", ")))
               .join("")
-          : `<p class="addu-tf-muted">Nothing due that we know of. Open your Daigler25 dashboard to refresh this list.</p>`;
+          : `<p class="addu-tf-muted">Nothing due. Visit your Daigler25 dashboard to refresh.</p>`;
         openView("deadlines", trigger);
       },
     };
@@ -605,16 +589,17 @@
       panel = document.createElement("aside");
       panel.id = "addu-tf-panel";
       panel.className = "addu-kk-panel";
-      panel.setAttribute("aria-label", "KnightKit · SIS");
+      panel.setAttribute("aria-label", "KnightKit");
       panel.innerHTML = panelHtml(purgeInfo, theme);
       document.body.appendChild(panel);
       const { showSummary } = wirePanel(panel, meta);
+      await safe("Launcher", () => AC.Dock?.attach(panel));
       watchQpiPulses();
 
       const renderLedger = (info) => {
         panel.querySelector("#addu-tf-ledger-slot").innerHTML = info?.balance
           ? `<div class="addu-tf-ledger-chip">
-               <span>Exam Permit / Ledger Balance:</span>
+               <span>Balance</span>
                <strong class="addu-tf-sensitive">${esc(info.balance)}</strong>
              </div>`
           : "";
@@ -630,7 +615,7 @@
       console.error("[AdDU SIS Hub] Mount failed:", err);
       const noteEl = panel?.querySelector("#addu-hub-note");
       if (noteEl) {
-        noteEl.textContent = `KnightKit did not load fully: ${err?.message || err}. Reload the page.`;
+        noteEl.textContent = `KnightKit failed to load: ${err?.message || err}. Reload the page.`;
         noteEl.className = "addu-hub-note is-err";
         noteEl.hidden = false;
       }

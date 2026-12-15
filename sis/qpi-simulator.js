@@ -118,8 +118,8 @@
   }
 
   function describeSemStanding(st) {
-    if (st.semGradedUnits <= 0) return { text: "No QPI Grades", cls: "" };
-    if (st.semHasFail) return { text: "Disqualified due to F/FD", cls: "is-low" };
+    if (st.semGradedUnits <= 0) return { text: "No grades", cls: "" };
+    if (st.semHasFail) return { text: "Disqualified (F/FD)", cls: "is-low" };
     if (st.semQpi + EPS < DL_QPI) {
       const short = Math.ceil((DL_QPI - st.semQpi) * 100 - 1e-9) / 100;
       return { text: `${short.toFixed(2)} short of DL`, cls: st.semQpi < 2.0 ? "is-low" : "" };
@@ -725,15 +725,6 @@
   const UNSAFE_LABEL_RE =
     /\b(?:log\s*out|sign\s*out|log\s*off|reset|delete|remove|cancel|withdraw|unenroll|clear)\b/i;
   const WANTED_LINK_RE = /(curriculum|grade|prospectus|evaluation|checklist|enrollment)/i;
-  const GUESSED_PAGES = [
-    "curriculum",
-    "curriculum.php",
-    "my_curriculum",
-    "grades",
-    "grades.php",
-    "my_grades",
-    "my_enrollment",
-  ];
   const OWN_UI_SELECTOR = "#addu-qpi-modal, #addu-tf-panel, .addu-tf-modal-backdrop";
 
   function normalizeUrlKey(u) {
@@ -760,15 +751,7 @@
 
   function buildCandidateUrls() {
     const seen = new Set([normalizeUrlKey(new URL(location.href))]);
-    const linkUrls = [];
-    const guessUrls = [];
-
-    const add = (list, u) => {
-      const key = normalizeUrlKey(u);
-      if (seen.has(key)) return;
-      seen.add(key);
-      list.push(u.href.split("#")[0]);
-    };
+    const urls = [];
 
     for (const a of document.querySelectorAll("a[href]")) {
       if (a.closest(OWN_UI_SELECTOR)) continue;
@@ -776,22 +759,21 @@
       const label = clean(a.textContent);
       const u = toSafeProbeUrl(a.href, label);
       if (!u || !WANTED_LINK_RE.test(`${u.href} ${label}`)) continue;
-      add(linkUrls, u);
+
+      const key = normalizeUrlKey(u);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      urls.push(u.href.split("#")[0]);
     }
 
-    const baseDir = location.href.replace(/[?#].*$/, "").replace(/\/[^/]*$/, "/");
-    for (const rel of GUESSED_PAGES) {
-      const u = toSafeProbeUrl(rel, "", baseDir);
-      if (u) add(guessUrls, u);
-    }
-
-    return [...linkUrls, ...guessUrls].slice(0, MAX_PROBE_URLS);
+    return urls.slice(0, MAX_PROBE_URLS);
   }
 
   async function fetchHtml(url, { signal, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const onOuterAbort = () => ctrl.abort();
+    if (signal?.aborted) ctrl.abort();
     signal?.addEventListener("abort", onOuterAbort, { once: true });
 
     try {
@@ -1049,13 +1031,13 @@
     if (!locked && !achieved && st.semTotalQpiUnits > 0) {
       if (inputs?.fixedFail) {
         alert = `⚠ ${label} disqualified (F/FD)`;
-        alertTitle = `An F or FD in this semester disqualifies it from ${label}.`;
+        alertTitle = `An F or FD disqualifies this semester from ${label}.`;
       } else if ((inputs?.potentialUnits ?? 0) < MIN_HONOR_UNITS) {
         alert = `⚠ ${label} needs ${MIN_HONOR_UNITS} graded units`;
-        alertTitle = `Only ${fmtUnits(inputs?.potentialUnits ?? 0)} graded QPI units are possible this semester; ${MIN_HONOR_UNITS} are required.`;
+        alertTitle = `Only ${fmtUnits(inputs?.potentialUnits ?? 0)} graded QPI units are possible; ${MIN_HONOR_UNITS} are required.`;
       } else if (sol?.status === "impossible" || sol?.status === "no_units") {
         alert = `⚠ ${label} unreachable`;
-        alertTitle = `${target.toFixed(2)} can't be reached with this semester's remaining units (other entered grades kept).`;
+        alertTitle = `${target.toFixed(2)} can't be reached with the remaining units.`;
       }
     }
 
@@ -1064,7 +1046,7 @@
       alert,
       alertTitle,
       canFill: !locked && !achieved && !alert && isSolvable(sol),
-      idleTitle: achieved ? `Already at ${label}` : `Fill the minimum grades for ${label}`,
+      idleTitle: achieved ? `Already at ${label}` : `Fill minimum grades for ${label}`,
     };
   }
 
@@ -1152,13 +1134,14 @@
       `Include ${sem.title} in the cumulative QPI`
     )}" />
             <strong>${esc(sem.title)}</strong>
-            <span class="addu-qpi-lock-badge" data-sem-lock hidden title="Completed semester locked to official SIS grades">🔒 Passed · SIS Locked</span>
+            <span class="addu-qpi-lock-badge" data-sem-lock hidden title="Locked to official SIS grades">SIS locked</span>
           </label>
           <div class="addu-qpi-sem-qpi-box">
             <span class="addu-qpi-sem-metric">Sem QPI: <strong data-sem-qpi>0.00</strong></span>
-            <span class="addu-qpi-sem-metric">Graded QPI Units: <strong data-sem-units>0/0</strong></span>
-            <span class="addu-qpi-sem-standing" data-sem-standing>No QPI Grades</span>
+            <span class="addu-qpi-sem-metric">Units: <strong data-sem-units>0/0</strong></span>
+            <span class="addu-qpi-sem-standing" data-sem-standing>No grades</span>
           </div>
+          <button type="button" class="addu-tf-btn addu-qpi-collapse" data-sem-collapse="${sIdx}" aria-label="${escAttr(`Show or hide courses in ${sem.title}`)}">▾</button>
         </div>
 
         <div class="addu-qpi-sem-honors-strip">
@@ -1189,7 +1172,7 @@
       currentTerm: liveMeta.currentTerm || null,
     };
     activeCurrentTerm = meta.currentTerm;
-    const ui = { honorId: "cum", honorScope: "ungraded", honorFromSemIdx: -1 };
+    const ui = { honorId: "cum", honorScope: "ungraded", honorFromSemIdx: -1, open: {} };
 
     let closed = false;
     let loadingInitial = true;
@@ -1209,14 +1192,11 @@
       <div class="addu-tf-modal addu-tf-modal--wide addu-qpi-shell" role="dialog" aria-modal="true" aria-labelledby="addu-qpi-title" aria-describedby="addu-qpi-desc">
         <div class="addu-tf-modal-header">
           <div class="addu-qpi-header-copy">
-            <h3 id="addu-qpi-title">AdDU QPI, Per-Semester DL/PL &amp; Latin Honors Calculator</h3>
-            <p id="addu-qpi-desc">Simulate grades and check minimum targets for DL (3.40), PL (3.70), and Latin Honors. Passed terms are locked; NSTP and ASF default to Non-QPI.</p>
+            <h3 id="addu-qpi-title">QPI &amp; Honors</h3>
+            <p id="addu-qpi-desc">Try grades and see where you land. DL 3.40 · PL 3.70. Passed terms are locked.</p>
           </div>
           <div class="addu-qpi-toolbar-right">
-            <button type="button" id="addu-qpi-enable-all" class="addu-tf-btn">Enable All</button>
-            <button type="button" id="addu-qpi-disable-all" class="addu-tf-btn" title="Disable unlocked future semesters">Disable Unlocked</button>
-            <button type="button" id="addu-qpi-reset-all" class="addu-tf-btn" title="Reset simulated grades on unlocked semesters">Reset Unlocked</button>
-            <button type="button" id="addu-qpi-close" class="addu-tf-close-btn" aria-label="Close QPI simulator">✕</button>
+            <button type="button" id="addu-qpi-close" class="addu-tf-close-btn" aria-label="Close">✕</button>
           </div>
         </div>
 
@@ -1224,56 +1204,60 @@
 
         <div id="addu-qpi-loading" class="addu-qpi-loading" role="status" aria-live="polite">
           <span class="addu-qpi-spinner" aria-hidden="true"></span>
-          <span id="addu-qpi-loading-label">Loading your curriculum &amp; grades…</span>
+          <span id="addu-qpi-loading-label">Loading grades…</span>
           <div class="addu-qpi-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
         </div>
 
-        <p id="addu-qpi-empty" class="addu-tf-muted addu-qpi-empty" hidden>No curriculum or grades found yet. Open your <strong>Grades</strong> or <strong>Curriculum</strong> page in SIS, then reopen this simulator.</p>
+        <p id="addu-qpi-empty" class="addu-tf-muted addu-qpi-empty" hidden>No grades found. Open your <strong>Grades</strong> or <strong>Curriculum</strong> page in SIS, then reopen.</p>
 
         <div id="addu-qpi-content" hidden>
           <div id="addu-qpi-summary" class="addu-qpi-summary-bar">
-            <div class="addu-qpi-stat-tile"><span>Cumulative Simulated QPI</span><strong data-stat="cum">0.00</strong></div>
-            <div class="addu-qpi-stat-tile"><span>Graded QPI Units</span><strong data-stat="graded">0</strong></div>
-            <div class="addu-qpi-stat-tile"><span>Remaining QPI Units</span><strong data-stat="remaining">0</strong></div>
-            <div class="addu-qpi-stat-tile"><span>Active Total Units</span><strong data-stat="active">0</strong></div>
-            <div class="addu-qpi-stat-tile"><span>Latin Honors Standing</span><strong data-stat="honor">—</strong></div>
+            <div class="addu-qpi-stat-tile is-main"><span>Cumulative QPI</span><strong data-stat="cum">0.00</strong></div>
+            <div class="addu-qpi-stat-tile is-standing"><span>Honors standing</span><strong data-stat="honor">—</strong></div>
+            <div class="addu-qpi-stat-tile"><span>Graded units</span><strong data-stat="graded">0</strong></div>
+            <div class="addu-qpi-stat-tile"><span>Remaining units</span><strong data-stat="remaining">0</strong></div>
+            <div class="addu-qpi-stat-tile"><span>Total units</span><strong data-stat="active">0</strong></div>
           </div>
 
           <div id="addu-qpi-targets" class="addu-qpi-targets-grid">
             ${TARGET_CARDS.map(
               (t) => `
-              <div class="addu-qpi-target-card">
-                <div class="addu-qpi-target-title">${esc(t.title)}</div>
-                <div class="addu-qpi-target-val">—</div>
-              </div>`
+              <button type="button" class="addu-qpi-target-card" aria-pressed="false">
+                <span class="addu-qpi-target-title">${esc(t.title)}</span>
+                <span class="addu-qpi-target-val">—</span>
+              </button>`
             ).join("")}
           </div>
 
           <div id="addu-qpi-honor-calc" class="addu-qpi-honor-calc-box">
             <div class="addu-qpi-honor-calc-head">
               <div class="addu-qpi-honor-controls">
-                <strong>🎓 Latin Honors Minimum Grades Calculator:</strong>
-                <select id="addu-latin-target-sel" class="addu-tf-select addu-tf-select--xs" aria-label="Latin honors target">
-                  ${LATIN_HONORS.map((h) => `<option value="${escAttr(h.id)}">${esc(h.label)}</option>`).join("")}
-                </select>
+                <strong>Minimum grades needed</strong>
                 <select id="addu-latin-scope-sel" class="addu-tf-select addu-tf-select--xs" aria-label="Which grades to solve for">
-                  <option value="ungraded">Ungraded (—) Subjects Only (0u)</option>
-                  <option value="from_sem">From Unlocked Semester Onward...</option>
+                  <option value="ungraded">Ungraded only (0u)</option>
+                  <option value="from_sem">From a semester onward</option>
                 </select>
-                <select id="addu-latin-from-sem" class="addu-tf-select addu-tf-select--xs" aria-label="First semester to solve from" hidden></select>
+                <select id="addu-latin-from-sem" class="addu-tf-select addu-tf-select--xs" aria-label="First semester to solve from"></select>
               </div>
               <div class="addu-qpi-honor-result">
-                <span class="addu-qpi-honor-pill is-hard" id="addu-latin-pill" hidden></span>
-                <button type="button" id="addu-latin-apply-btn" class="addu-tf-btn addu-tf-btn--xs addu-tf-btn--primary" disabled>Auto-Fill Min Grades</button>
+                <button type="button" id="addu-latin-apply-btn" class="addu-tf-btn addu-tf-btn--primary" disabled>Auto-fill</button>
               </div>
             </div>
+            <div class="addu-qpi-honor-msg" id="addu-latin-pill" role="status"></div>
           </div>
 
+          <div class="addu-qpi-bulk">
+            <strong>Semesters</strong>
+            <button type="button" id="addu-qpi-enable-all" class="addu-tf-btn">Enable all</button>
+            <button type="button" id="addu-qpi-disable-all" class="addu-tf-btn" title="Turn off unlocked semesters">Disable unlocked</button>
+            <button type="button" id="addu-qpi-reset-all" class="addu-tf-btn" title="Clear simulated grades">Reset unlocked</button>
+          </div>
           <div id="addu-qpi-semesters"></div>
         </div>
       </div>
     `;
     document.body.appendChild(overlay);
+    document.dispatchEvent(new Event("addu-qpi-modal-open"));
 
     const $ = (sel) => overlay.querySelector(sel);
     const dialog = $(".addu-tf-modal");
@@ -1292,7 +1276,6 @@
       honor: $('[data-stat="honor"]'),
     };
     const targetEls = [...overlay.querySelectorAll("#addu-qpi-targets .addu-qpi-target-card")];
-    const honorTargetSel = $("#addu-latin-target-sel");
     const honorScopeSel = $("#addu-latin-scope-sel");
     const honorFromSel = $("#addu-latin-from-sem");
     const honorPill = $("#addu-latin-pill");
@@ -1348,6 +1331,7 @@
         Storage.set(stateKeyFor(meta.studentId), serialize());
       }
       release();
+      document.dispatchEvent(new Event("addu-qpi-modal-close"));
       overlay.remove();
       if (activeClose === close) activeClose = null;
     }
@@ -1367,7 +1351,7 @@
 
       if (active && overlay.contains(active)) {
         const attr = [...active.attributes].find((a) =>
-          /^data-(?:sem-toggle|grade-sel|toggle-qpi|sem-fill-dl|sem-fill-pl|sem-reset)$/.test(a.name)
+          /^data-(?:sem-toggle|sem-collapse|grade-sel|toggle-qpi|sem-fill-dl|sem-fill-pl|sem-reset)$/.test(a.name)
         );
         if (attr) selector = `[${attr.name}="${attr.value}"]`;
         else if (active.id) selector = `#${CSS.escape(active.id)}`;
@@ -1399,7 +1383,11 @@
       setText(statEls.graded, fmtUnits(stats.gradedUnits));
       setText(statEls.remaining, fmtUnits(stats.remainingUnits));
       setText(statEls.active, fmtUnits(stats.activeTotalUnits));
-      setText(statEls.honor, latinStanding(stats));
+      const standing = latinStanding(stats);
+      setText(statEls.honor, standing);
+      const tile = statEls.honor.parentElement;
+      setClass(tile, "is-hard", stats.gradedUnits > 0 && stats.hasFail);
+      setClass(tile, "is-ok", LATIN_HONORS.some((h) => h.name === standing));
     }
 
     function updateTargets(stats) {
@@ -1437,17 +1425,17 @@
       lastHonorPlan = plan;
       const sol = plan.latinSolution;
 
-      if (honorTargetSel.value !== plan.chosenHonor.id) honorTargetSel.value = plan.chosenHonor.id;
+      targetEls.forEach((el, i) => el.setAttribute("aria-pressed", String(LATIN_HONORS[i].id === plan.chosenHonor.id)));
 
       const ungradedOpt = honorScopeSel.querySelector('option[value="ungraded"]');
       const fromOpt = honorScopeSel.querySelector('option[value="from_sem"]');
-      setText(ungradedOpt, `Ungraded (—) Subjects Only (${fmtUnits(stats.remainingUnits)}u)`);
+      setText(ungradedOpt, `Ungraded only (${fmtUnits(stats.remainingUnits)}u)`);
       ungradedOpt.disabled = stats.remainingUnits === 0;
       fromOpt.disabled = plan.unlocked.length === 0;
       if (honorScopeSel.value !== plan.effectiveScope) honorScopeSel.value = plan.effectiveScope;
 
       const showFrom = plan.effectiveScope === "from_sem" && plan.unlocked.length > 0;
-      setHidden(honorFromSel, !showFrom);
+      honorFromSel.style.visibility = showFrom ? "visible" : "hidden";
       const sig = plan.unlocked.map((i) => `${i}:${semesters[i].title}`).join("|");
       if (sig !== fromSemSig) {
         fromSemSig = sig;
@@ -1464,12 +1452,11 @@
       setText(
         honorPill,
         disqualified
-          ? "⚠ Latin Honors disqualified — F/FD on record"
+          ? "⚠ Disqualified (F/FD on record)"
           : unreachable
             ? `⚠ Unreachable with ${fmtUnits(plan.varUnitsSum)}u left (max ${sol.maxPossibleQpi.toFixed(2)})`
             : ""
       );
-      setHidden(honorPill, !(disqualified || unreachable));
 
       honorApplyBtn.disabled = !plan.canApply;
       honorApplyBtn.title = sol.status === "achieved" ? "Already achieved" : "";
@@ -1483,7 +1470,6 @@
       alertEl.title = info.alertTitle;
       setHidden(alertEl, !info.alert);
       const btn = chipEl.querySelector("button");
-      setHidden(btn, Boolean(info.alert));
       btn.disabled = !info.canFill;
       btn.title = info.idleTitle;
     }
@@ -1503,6 +1489,10 @@
         if (toggle.checked !== sem.enabled) toggle.checked = sem.enabled;
         toggle.disabled = locked;
         setHidden(card.querySelector("[data-sem-lock]"), !locked);
+        // Completed terms start collapsed. This is view state only and is not saved.
+        const open = ui.open[sem.title] ?? !locked;
+        setClass(card, "is-collapsed", !open);
+        card.querySelector("[data-sem-collapse]").setAttribute("aria-expanded", String(open));
 
         setText(card.querySelector("[data-sem-qpi]"), st.semQpi.toFixed(2));
         setText(card.querySelector("[data-sem-units]"), `${fmtUnits(st.semGradedUnits)}/${fmtUnits(st.semTotalQpiUnits)}`);
@@ -1527,20 +1517,21 @@
           const subjLocked = isSubjectLocked(sem, subj);
 
           setClass(row, "is-locked", subjLocked);
+          setClass(row, "is-fail", isFailGrade(subj.grade));
 
           const pill = row.querySelector("[data-toggle-qpi]");
           setText(pill, `${fmtUnits(subj.units)}u ${subj.isQpi ? "QPI" : "Non-QPI"}`);
           setClass(pill, "is-qpi", subj.isQpi);
           setClass(pill, "is-nonqpi", !subj.isQpi);
           pill.setAttribute("aria-pressed", subj.isQpi ? "true" : "false");
-          pill.title = `Counts as ${subj.isQpi ? "QPI" : "Non-QPI"} — click to count it as ${
+          pill.title = `Counts as ${subj.isQpi ? "QPI" : "Non-QPI"}. Click to switch to ${
             subj.isQpi ? "Non-QPI" : "QPI"
-          }`;
+          }.`;
 
           const sel = row.querySelector("[data-grade-sel]");
           if (sel.value !== subj.grade) sel.value = subj.grade;
           sel.disabled = subjLocked;
-          sel.title = subjLocked ? "Locked to official SIS grade" : "Select simulated grade";
+          sel.title = subjLocked ? "Locked (official SIS grade)" : "Simulated grade";
         });
       });
     }
@@ -1591,7 +1582,7 @@
         return;
       }
       btn.dataset.armed = "1";
-      btn.textContent = "Click again to confirm";
+      btn.textContent = "Confirm?";
       btn.__armTimer = setTimeout(() => {
         btn.dataset.armed = "0";
         btn.textContent = idleLabel;
@@ -1631,7 +1622,11 @@
       const btn = ev.target instanceof Element ? ev.target.closest("button") : null;
       if (!btn || btn.disabled || !semsEl.contains(btn)) return;
 
-      if (btn.dataset.toggleQpi !== undefined) {
+      if (btn.dataset.semCollapse !== undefined) {
+        const sIdx = Number(btn.dataset.semCollapse);
+        ui.open[semesters[sIdx].title] = cardEls[sIdx].classList.contains("is-collapsed");
+        updateLive();
+      } else if (btn.dataset.toggleQpi !== undefined) {
         const [sIdx, jIdx] = btn.dataset.toggleQpi.split(":").map(Number);
         const subj = semesters[sIdx]?.subjects[jIdx];
         if (!subj) return;
@@ -1652,9 +1647,11 @@
       }
     });
 
-    honorTargetSel.addEventListener("change", () => {
-      ui.honorId = honorTargetSel.value;
-      updateLive();
+    targetEls.forEach((el, i) => {
+      el.addEventListener("click", () => {
+        ui.honorId = LATIN_HONORS[i].id;
+        updateLive();
+      });
     });
     honorScopeSel.addEventListener("change", () => {
       ui.honorScope = honorScopeSel.value;
@@ -1690,7 +1687,7 @@
 
     const resetAllBtn = $("#addu-qpi-reset-all");
     resetAllBtn.onclick = () =>
-      armConfirm(resetAllBtn, "Reset Unlocked", () => {
+      armConfirm(resetAllBtn, "Reset unlocked", () => {
         semesters.forEach((s) => {
           if (isSemesterLocked(s)) return;
           s.subjects.forEach((subj) => {
@@ -1705,7 +1702,7 @@
       if (syncing || closed) return;
       syncing = true;
       syncAbort = new AbortController();
-      setText(loadingLabel, "Syncing curriculum & grades from SIS…");
+      setText(loadingLabel, "Syncing from SIS…");
       syncVisibility();
 
       try {
@@ -1747,7 +1744,7 @@
 
         if (!result.semesters.length) {
           if (semesters.length) {
-            setStatus("Couldn't read curriculum or grades from SIS right now — showing your saved simulation.", "warn");
+            setStatus("Couldn't read SIS. Showing your saved simulation.", "warn");
             scheduleSave();
           }
           return;
@@ -1765,7 +1762,7 @@
         await flushSave();
       } catch (err) {
         console.warn("[AdDU QPI] SIS sync failed:", err);
-        if (!closed) setStatus(`Sync failed: ${err?.message || err}. Your saved simulation was kept.`, "err");
+        if (!closed) setStatus(`Sync failed: ${err?.message || err}. Saved data kept.`, "err");
       } finally {
         syncing = false;
         syncAbort = null;

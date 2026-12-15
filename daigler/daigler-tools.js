@@ -12,6 +12,7 @@
   const QR_SELECTOR =
     '#qrcode, .qrcode, [id*="qrcode" i], [class*="qrcode" i], [class*="qr-code" i], img[src*="qrcode" i], img[alt*="qr code" i]';
   const SWEEP_BATCH = 600;
+  const SWEEP_FRAME_BUDGET_MS = 4;
   const SWEEP_DEBOUNCE_MS = 120;
 
   let darkObserver = null;
@@ -20,6 +21,7 @@
   const pendingRoots = new Set();
   const pendingSingles = new Set();
   let sweepQueue = [];
+  let sweepIndex = 0;
   let sweepTimer = null;
   let sweepFrame = null;
 
@@ -76,10 +78,24 @@
     sweepFrame = null;
     if (!isDarkActive()) {
       sweepQueue = [];
+      sweepIndex = 0;
       return;
     }
-    sweepQueue.splice(0, SWEEP_BATCH).forEach(classify);
-    if (sweepQueue.length) sweepFrame = requestAnimationFrame(processQueue);
+
+    const startedAt = performance.now();
+    let processed = 0;
+    while (sweepIndex < sweepQueue.length && processed < SWEEP_BATCH) {
+      classify(sweepQueue[sweepIndex++]);
+      processed++;
+      if (performance.now() - startedAt >= SWEEP_FRAME_BUDGET_MS) break;
+    }
+
+    if (sweepIndex >= sweepQueue.length) {
+      sweepQueue = [];
+      sweepIndex = 0;
+    } else {
+      sweepFrame = requestAnimationFrame(processQueue);
+    }
   }
 
   function flushPending() {
@@ -131,6 +147,7 @@
     if (sweepFrame) cancelAnimationFrame(sweepFrame);
     sweepFrame = null;
     sweepQueue = [];
+    sweepIndex = 0;
     pendingRoots.clear();
     pendingSingles.clear();
   }
@@ -176,7 +193,9 @@
       savedTheme = legacyDark ? "midnight" : "light";
     }
     const storedDark = await Storage.get("addu_daigler_last_dark", null);
-    if (storedDark) lastDarkTheme = storedDark;
+    if (storedDark && storedDark !== "light" && ExtensionTheme.THEMES.some((t) => t.id === storedDark)) {
+      lastDarkTheme = storedDark;
+    }
     const isFocus = Boolean(await Storage.get("addu_daigler_focus_mode", false));
     applyDaiglerThemeState(savedTheme);
     document.body.classList.toggle("addu-daigler-focus", isFocus);
@@ -191,6 +210,15 @@
   }
 
   const toggleDarkTheme = () => setDaiglerTheme(isDarkActive() ? "light" : lastDarkTheme);
+
+  // Mirrors theme and focus changes made in another Daigler tab.
+  function applyStoredChanges(changes) {
+    if (changes.addu_daigler_theme) applyDaiglerThemeState(changes.addu_daigler_theme.newValue);
+    if (changes.addu_daigler_focus_mode) {
+      const on = Boolean(changes.addu_daigler_focus_mode.newValue);
+      document.body.classList.toggle("addu-daigler-focus", on);
+    }
+  }
 
   async function toggleFocusReader() {
     const next = !document.body.classList.contains("addu-daigler-focus");
@@ -275,7 +303,7 @@
   async function resolveFile(url, signal, depth = 0) {
     const res = await fetch(url, { method: "GET", credentials: "include", signal });
     if (!res.ok) throw new Error(`Daigler answered HTTP ${res.status}.`);
-    if (/\/login\//.test(res.url)) throw new Error("Your Daigler session expired. Sign in again.");
+    if (/\/login\//.test(res.url)) throw new Error("Session expired. Sign in again.");
 
     const type = (res.headers.get("content-type") || "").toLowerCase();
     const fileUrl = res.url;
@@ -319,7 +347,7 @@
       subtitle: "Inline preview",
       wide: true,
       actions: `<a class="addu-tf-btn addu-tf-btn--primary" data-dg-open href="${escAttr(url)}"
-                   target="_blank" rel="noopener noreferrer">Open / Download File</a>`,
+                   target="_blank" rel="noopener noreferrer">Open / Download</a>`,
       body: `<div class="addu-dg-preview-stage" data-dg-stage>
                <p class="addu-tf-muted" role="status">Loading preview…</p>
              </div>`,
@@ -356,17 +384,17 @@
         }
         stage.replaceChildren(view);
       } else if (file.kind === "large") {
-        say("This file is too large to preview. Use Open / Download File.");
+        say("Too large to preview. Use Open / Download.");
       } else {
-        say("This file type cannot be previewed in the browser. Use Open / Download File.");
+        say("This file type can't be previewed. Use Open / Download.");
       }
       ctrl.abort();
     } catch (err) {
       if (!overlay.isConnected) return;
       say(
         timedOut
-          ? "The preview timed out. Use Open / Download File."
-          : `Preview unavailable. ${err?.message || ""} Use Open / Download File.`
+          ? "Preview timed out. Use Open / Download."
+          : `Preview unavailable. ${err?.message || ""} Use Open / Download.`
       );
     } finally {
       clearTimeout(timer);
@@ -488,14 +516,14 @@
 
     const { overlay } = createModal({
       id: "addu-beadle-modal",
-      title: "Beadle Attendance Roster",
-      subtitle: "Loading class list…",
+      title: "Beadle Roster",
+      subtitle: "Loading…",
       actions: `
-        <button type="button" class="addu-tf-btn" data-dg-sort>Sort: Last Name (A–Z)</button>
-        <button type="button" class="addu-tf-btn addu-tf-btn--primary" data-dg-copy disabled>Copy Report</button>`,
+        <button type="button" class="addu-tf-btn" data-dg-sort>Sort: Last name</button>
+        <button type="button" class="addu-tf-btn addu-tf-btn--primary" data-dg-copy disabled>Copy report</button>`,
       body: `
         <input type="search" class="addu-dg-search" data-dg-search
-               placeholder="Search name, ID or e-mail" aria-label="Search students">
+               placeholder="Search name, ID or email" aria-label="Search students">
         <div class="addu-dg-azbar" role="group" aria-label="Filter by initial">
           ${letters
             .map(
@@ -505,7 +533,7 @@
             .join("")}
         </div>
         <div class="addu-tf-scroll-list addu-dg-scroll" data-dg-list>
-          <p class="addu-tf-muted" role="status">Loading participants…</p>
+          <p class="addu-tf-muted" role="status">Loading…</p>
         </div>
         <div class="addu-dg-pager" data-dg-pager></div>`,
       onClosed: () => ctrl.abort(),
@@ -547,11 +575,11 @@
       const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
       page = Math.min(page, pages - 1);
 
-      $("[data-dg-subtitle]").textContent = `${list.length} of ${students.length} students shown`;
+      $("[data-dg-subtitle]").textContent = `${list.length} of ${students.length} students`;
       $("[data-dg-list]").innerHTML = !students.length
-        ? `<p class="addu-tf-muted">Open a Daigler course page or its Participants tab to load the class roster.</p>`
+        ? `<p class="addu-tf-muted">Open a course or its Participants page first.</p>`
         : !list.length
-          ? `<p class="addu-tf-muted">No students match this filter.</p>`
+          ? `<p class="addu-tf-muted">No matches.</p>`
           : list
               .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
               .map((s) => {
@@ -606,7 +634,7 @@
     });
     $("[data-dg-sort]").addEventListener("click", (e) => {
       sortMode = sortMode === "last" ? "first" : "last";
-      e.currentTarget.textContent = sortMode === "last" ? "Sort: Last Name (A–Z)" : "Sort: Full Name (A–Z)";
+      e.currentTarget.textContent = sortMode === "last" ? "Sort: Last name" : "Sort: Full name";
       page = 0;
       render();
     });
@@ -622,7 +650,7 @@
       } catch {
         btn.textContent = "Copy failed";
       }
-      setTimeout(() => (btn.textContent = "Copy Report"), 1500);
+      setTimeout(() => (btn.textContent = "Copy report"), 1500);
     });
 
     render();
@@ -632,6 +660,7 @@
     initThemes,
     setDaiglerTheme,
     toggleDarkTheme,
+    applyStoredChanges,
     getDaiglerTheme: () => currentDaiglerTheme,
     toggleFocusReader,
     isFocusReader: () => document.body.classList.contains("addu-daigler-focus"),

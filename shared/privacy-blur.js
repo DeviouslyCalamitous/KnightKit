@@ -86,7 +86,7 @@
   const DAIGLER_RULES = [
     ["identity", ".usermenu .usertext, .usermenu .userbutton"],
     ["identity", '.logininfo a[href*="/user/profile.php"]'],
-    ["identity", '[data-region="user-menu"] span'],
+    ["identity", '[data-region="user-menu"] span:not(.dropdown-menu, .dropdown-menu span)'],
     ["identity", ".userpicture, .userinitials, .userprofile"],
     [
       "identity",
@@ -196,9 +196,7 @@
       if (isDaigler) {
         for (const [cat, selector] of DAIGLER_RULES) {
           document.querySelectorAll(selector).forEach((el) => {
-            if (el.closest(EXTENSION_UI)) return;
-            if (selector.includes("user-menu") && el.closest(".dropdown-menu")) return;
-            if (!el.dataset.adduBlurCat) tag(el, cat);
+            if (!el.dataset.adduBlurCat && !el.closest(EXTENSION_UI)) tag(el, cat);
           });
         }
       }
@@ -226,7 +224,20 @@
   function watchDaigler() {
     if (!isDaigler) return;
     let timer = null;
-    new MutationObserver(() => {
+    new MutationObserver((mutations) => {
+      const hasPageChanges = mutations.some((mutation) => {
+        const target = mutation.target.nodeType === Node.ELEMENT_NODE ? mutation.target : mutation.target.parentElement;
+        if (target?.closest(EXTENSION_UI)) return false;
+
+        const changedElements = [...mutation.addedNodes, ...mutation.removedNodes].filter(
+          (node) => node.nodeType === Node.ELEMENT_NODE
+        );
+        return (
+          changedElements.length === 0 ||
+          changedElements.some((node) => !node.matches(EXTENSION_UI) && !node.closest(EXTENSION_UI))
+        );
+      });
+      if (!hasPageChanges) return;
       if (timer) return;
       timer = setTimeout(() => {
         timer = null;
@@ -245,7 +256,8 @@
       (changes) => {
         if (changes[ENABLED_KEY]) enabled = Boolean(changes[ENABLED_KEY].newValue);
         if (changes[FILTERS_KEY]) filters = mergeFilters(changes[FILTERS_KEY].newValue);
-        syncClasses();
+        // Rescan so content rendered since the last pass is covered too.
+        refreshTags();
       },
       { keys: [ENABLED_KEY, FILTERS_KEY] }
     );
@@ -264,7 +276,7 @@
 
   async function toggle() {
     enabled = !enabled;
-    syncClasses();
+    refreshTags();
     await Storage.set(ENABLED_KEY, enabled);
     return enabled;
   }

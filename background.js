@@ -28,10 +28,7 @@ importScripts("shared/storage.js");
       try {
         const existing = await chrome.alarms.get(name);
         if (!existing || existing.periodInMinutes !== period) {
-          await chrome.alarms.create(name, {
-            delayInMinutes: Math.min(period, 1),
-            periodInMinutes: period,
-          });
+          await chrome.alarms.create(name, { delayInMinutes: 1, periodInMinutes: period });
         }
       } catch (err) {
         console.warn(`[AdDU BG] alarm ${name} setup failed:`, err);
@@ -81,7 +78,7 @@ importScripts("shared/storage.js");
 
     for (const cls of schedule.classes) {
       for (const slot of cls.slots || []) {
-        if (slot.day !== clock.dayCode) continue;
+        if (slot.day !== clock.dayCode || !Number.isFinite(slot.startMins)) continue;
         const delta = slot.startMins * 60 - clock.secondsOfDay;
         if (delta <= 0 || delta > leadSec) continue;
 
@@ -120,7 +117,7 @@ importScripts("shared/storage.js");
       }
     }
 
-    if (changed || (record && record.dateKey !== clock.dateKey)) {
+    if (changed) {
       await Storage.set(KEY_NOTIFIED_CLASSES, { dateKey: clock.dateKey, keys: [...sent] });
     }
   }
@@ -155,8 +152,10 @@ importScripts("shared/storage.js");
     }
   }
 
-  const runAllChecks = () =>
-    runExclusive(checkClassReminders).then(() => runExclusive(checkDeadlines));
+  function runAllChecks() {
+    runExclusive(checkClassReminders);
+    runExclusive(checkDeadlines);
+  }
 
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === ALARM_CLASS) runExclusive(checkClassReminders);

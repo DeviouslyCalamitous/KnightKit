@@ -39,8 +39,12 @@
   };
 
   const CATALOG_STORAGE_KEY = "addu_full_catalog";
-  const BUNDLED_CATALOG_PATH = "data/addu_full_catalog.json";
-  const CATALOG_SCHEMA_VERSION = 2;
+  const CATALOG_META_STORAGE_KEY = "addu_catalog_meta";
+  const CATALOG_WORKER_BASE = "https://knightkit-catalog-proxy.deviouslycalamitous.workers.dev";
+  const CATALOG_ENDPOINT = `${CATALOG_WORKER_BASE}/catalog`;
+  const CATALOG_CHALLENGE_ENDPOINT = `${CATALOG_WORKER_BASE}/challenge`;
+  const SIS_SEARCH_ENDPOINT = "https://sis.addu.edu.ph/search_subjects";
+  const CATALOG_TTL_MS = 30 * 60 * 1000;
   const THEME_STORAGE_KEY = "addu_ext_theme";
 
   const clean = (str) => String(str ?? "").replace(/\s+/g, " ").trim();
@@ -81,43 +85,10 @@
       .replace(/[\s-]+/g, "")
       .replace(/[*+]+$/, "");
 
-  function subjectQueryVariants(subject) {
-    const spaced = clean(subject);
-    if (!spaced) return [];
-
-    const forms = (text) => {
-      const gapped = text.match(/^([A-Za-z]{2,8})\s+([A-Za-z]{1,4})\s*(\d.*)$/);
-      if (gapped) {
-        const [, a, b, rest] = gapped;
-        return [text, `${a}${b} ${rest}`, `${a}${b}${rest.replace(/\s+/g, "")}`];
-      }
-
-      const suffixed = text.match(/^([A-Za-z]{2,8})\s*(\d{1,4}(?:\.\d+)?)\s+([A-Za-z]{1,2})([*+]*)$/);
-      if (suffixed) {
-        const [, a, b, c, marker] = suffixed;
-        return [text, `${a} ${b}${c}${marker}`, `${a}${b}${c}${marker}`];
-      }
-
-      return [text];
-    };
-
-    const marked = spaced.match(/^(.*?)\s*[*+]+$/);
-    const base = marked ? clean(marked[1]) : "";
-    return [...new Set([...forms(spaced), ...(base ? forms(base) : [])])].filter(Boolean);
-  }
-
   function toNumber(value, fallback = 0) {
     if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
     const n = parseFloat(String(value ?? "").replace(/[^0-9.+-]/g, ""));
     return Number.isFinite(n) ? n : fallback;
-  }
-
-  function safeJsonParse(text, fallback = null) {
-    try {
-      return JSON.parse(text);
-    } catch {
-      return fallback;
-    }
   }
 
   function stableHash(str) {
@@ -268,8 +239,6 @@
   const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
   const Storage = {
-    isAlive,
-
     get(key, fallback = null) {
       return runStorage(
         "get",
@@ -281,13 +250,6 @@
 
     set(key, value) {
       return runStorage("set", { [key]: value }, () => true, false);
-    },
-
-    async merge(key, patch) {
-      const current = await Storage.get(key, {});
-      const next = { ...(isPlainObject(current) ? current : {}), ...(patch || {}) };
-      await Storage.set(key, next);
-      return next;
     },
 
     remove(key) {
@@ -342,6 +304,7 @@
     if (!m) return null;
     let hours = parseInt(m[1], 10);
     const mins = parseInt(m[2], 10);
+    if (hours < 1 || hours > 12 || mins > 59) return null;
     const period = m[3].toUpperCase();
     if (period === "P" && hours !== 12) hours += 12;
     if (period === "A" && hours === 12) hours = 0;
@@ -526,7 +489,7 @@
 
       const startMins = parseTimeToken(timeMatch[1]);
       const endMins = parseTimeToken(timeMatch[2]);
-      if (startMins === null || endMins === null) continue;
+      if (startMins === null || endMins === null || endMins <= startMins) continue;
 
       const remainder = clean(seg.replace(TIME_RE, " "));
       const room = extractRoom(remainder);
@@ -565,6 +528,53 @@
   }
 
   const TITLE_SUBJECT_CODE_RE = /\b([A-Z]{2,8}(?:[\s-]+[A-Z]{1,3})?)[\s-]*(\d{3,4}(?:\.\d+)?[A-Z]?)(?![\w]|\.\d)/g;
+  const CLASS_CODE_RE = /\b\d{1,2}-\d{3,4}\b/g;
+  const TERM_TAIL_RE =
+    /[\s,;:\u2013\u2014-]*\b(?:(?:1st|2nd|3rd|first|second|third)\s+sem(?:ester)?|summer|mid-?year|intersession)\b(?=.*\b20\d{2}\b).*$/i;
+  const SCHOOL_YEAR_TAIL_RE = /[\s,;:\u2013\u2014-]*\b(?:s\.?y\.?\s*|a\.?y\.?\s*)?20\d{2}\s*-\s*20\d{2}\b.*$/i;
+  const TERM_ORDINALS = { "1st": 1, first: 1, "2nd": 2, second: 2, "3rd": 3, third: 3 };
+  const NAME_STOPWORDS = new Set(["a", "an", "and", "at", "for", "in", "of", "on", "the", "to", "with"]);
+
+  function parseTermInfo(text, { loose = false } = {}) {
+    const t = clean(text).toLowerCase();
+    if (!t) return null;
+
+    let sy = null;
+    let sem = null;
+
+    const range = t.match(/\b(20\d{2})\s*-\s*20\d{2}\b/);
+    if (range) {
+      sy = Number(range[1]);
+    } else {
+      const compact = t.match(/\b(20\d{2})\s*-\s*([1-3])(?!\d)/);
+      if (compact) {
+        sy = Number(compact[1]);
+        sem = Number(compact[2]);
+      }
+    }
+
+    if (sem === null) {
+      const named = t.match(/\b(1st|first|2nd|second|3rd|third)\s*(?:sem(?:ester)?|term)\b/);
+      const numbered = t.match(/\bsem(?:ester)?\.?\s*:?\s*([1-3])(?!\d)/);
+      const seasonal = sy !== null && /\b(?:summer|mid-?year|intersession)\b/.test(t);
+      const bare = loose ? t.match(/^\s*(1st|first|2nd|second|3rd|third|[1-3])(?![\w])/) : null;
+
+      if (named) sem = TERM_ORDINALS[named[1]];
+      else if (numbered) sem = Number(numbered[1]);
+      else if (seasonal) sem = 3;
+      else if (bare) sem = TERM_ORDINALS[bare[1]] || Number(bare[1]);
+    }
+
+    return sy !== null || sem !== null ? { sy, sem } : null;
+  }
+
+  const termsConflict = (a, b) =>
+    Boolean(a && b) && Boolean((a.sy && b.sy && a.sy !== b.sy) || (a.sem && b.sem && a.sem !== b.sem));
+
+  function courseTermRank(title) {
+    const term = parseTermInfo(title);
+    return term ? (term.sy || 0) * 10 + (term.sem || 0) : 0;
+  }
 
   function normalizeCourseTitle(raw, { stripCodes = false } = {}) {
     let t = String(raw ?? "")
@@ -572,7 +582,11 @@
       .replace(/\[[^\]]*\]/g, " ")
       .replace(/^\s*\d{4}-\d\s*-\s*/, " ");
     if (stripCodes) {
-      t = t.replace(TITLE_SUBJECT_CODE_RE, " ").replace(/\b\d{1,2}-\d{3,4}\b/g, " ");
+      t = t
+        .replace(TERM_TAIL_RE, " ")
+        .replace(SCHOOL_YEAR_TAIL_RE, " ")
+        .replace(TITLE_SUBJECT_CODE_RE, " ")
+        .replace(CLASS_CODE_RE, " ");
     }
     return t
       .toLowerCase()
@@ -580,34 +594,87 @@
       .trim();
   }
 
+  const nameTokens = (raw, options) =>
+    normalizeCourseTitle(raw, options)
+      .split(" ")
+      .filter((w) => w && !NAME_STOPWORDS.has(w));
+
+  const tokensMatch = (a, b) => a === b || (Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a)));
+
+  const ROMAN_LEVELS = { i: "1", ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9" };
+
+  const levelOf = (word) => (/^\d+$/.test(word) ? String(Number(word)) : ROMAN_LEVELS[word] || "");
+
+  const foldRomanLevels = (name) =>
+    name
+      .split(" ")
+      .map((w, i, all) =>
+        i > 0 && Object.hasOwn(ROMAN_LEVELS, w) && (w.length > 1 || i === all.length - 1) ? ROMAN_LEVELS[w] : w
+      )
+      .join(" ");
+
+  function levelsClash(a, b) {
+    const levelsA = new Set(a.map(levelOf).filter(Boolean));
+    const levelsB = new Set(b.map(levelOf).filter(Boolean));
+    if (!levelsA.size || !levelsB.size) return false;
+    return ![...levelsA].some((level) => levelsB.has(level));
+  }
+
+  function courseNamesAgree(sisTitle, daiglerTitle) {
+    const a = nameTokens(sisTitle);
+    const b = nameTokens(daiglerTitle, { stripCodes: true });
+    if (!a.length || !b.length) return true;
+
+    const spent = new Set();
+    let shared = 0;
+    for (const word of a) {
+      const hit = b.findIndex((other, i) => !spent.has(i) && tokensMatch(word, other));
+      if (hit !== -1) {
+        spent.add(hit);
+        shared++;
+      }
+    }
+    if (shared / (a.length + b.length - shared) < 0.5) return false;
+    return !levelsClash(a, b);
+  }
+
   function matchCourseTitle(daiglerTitle, cls) {
     const none = { match: false, via: "" };
     const title = clean(daiglerTitle);
     if (!title || !cls) return none;
+
+    const daiglerTerm = parseTermInfo(title);
+    const sisTerm = parseTermInfo(cls.term, { loose: true });
+    if (termsConflict(sisTerm, daiglerTerm)) return none;
+
     const upper = title.toUpperCase();
+    const scan = upper.replace(TERM_TAIL_RE, " ").replace(SCHOOL_YEAR_TAIL_RE, " ");
+    const sisTitle = clean(cls.title || cls.description);
+    const subject = subjectKey(cls.subject);
 
     const classCode = clean(cls.classCode || cls.code);
     if (classCode && new RegExp(`\\b${escapeRegex(classCode)}\\b`, "i").test(upper)) {
-      return { match: true, via: "code" };
+      if (courseNamesAgree(sisTitle, title)) return { match: true, via: "code" };
     }
 
-    const subject = subjectKey(cls.subject);
     const parts = subject.match(/^([A-Z]+)(\d+(?:\.\d+)?[A-Z]?)$/);
     if (parts) {
       const letters = parts[1].split("").map(escapeRegex).join("\\s*");
       const re = new RegExp(`\\b${letters}[\\s-]*${escapeRegex(parts[2])}(?![A-Za-z0-9_]|\\.\\d)`, "i");
-      if (re.test(upper)) return { match: true, via: "subject" };
-    } else if (subject.length >= 4 && new RegExp(`\\b${escapeRegex(subject)}\\b`, "i").test(upper)) {
+      if (re.test(scan)) return { match: true, via: "subject" };
+    } else if (subject.length >= 4 && new RegExp(`\\b${escapeRegex(subject)}\\b`, "i").test(scan)) {
       return { match: true, via: "subject" };
     }
 
-    for (const m of upper.matchAll(TITLE_SUBJECT_CODE_RE)) {
+    for (const m of scan.matchAll(TITLE_SUBJECT_CODE_RE)) {
       if (`${m[1]}${m[2]}`.replace(/[\s-]+/g, "") !== subject) return none;
     }
 
-    const sisTitle = normalizeCourseTitle(cls.title || cls.description);
-    const dgTitle = normalizeCourseTitle(title, { stripCodes: true });
-    if (sisTitle && dgTitle && sisTitle === dgTitle) return { match: true, via: "title" };
+    const sisName = normalizeCourseTitle(sisTitle);
+    const daiglerName = normalizeCourseTitle(title, { stripCodes: true });
+    if (sisName && daiglerName && foldRomanLevels(sisName) === foldRomanLevels(daiglerName)) {
+      return { match: true, via: "title" };
+    }
 
     return none;
   }
@@ -621,11 +688,29 @@
   };
 
   function normalizeSavedClass(c) {
-    if (!c || typeof c !== "object") return null;
-    const slots =
-      Array.isArray(c.slots) && c.slots.length
-        ? c.slots
-        : parseScheduleSlots(c.schedule || c.time || "");
+    if (!c || typeof c !== "object" || Array.isArray(c)) return null;
+    const storedSlots = (Array.isArray(c.slots) ? c.slots : []).flatMap((slot) => {
+      if (!isPlainObject(slot)) return [];
+      const startMins = slot.startMins;
+      const endMins = slot.endMins;
+      if (
+        !Number.isInteger(startMins) ||
+        !Number.isInteger(endMins) ||
+        startMins < 0 ||
+        endMins > 1440 ||
+        endMins <= startMins
+      ) return [];
+
+      const rawDays = Array.isArray(slot.days) && slot.days.length ? slot.days : [slot.day];
+      return [...new Set(rawDays.map(normalizeDayToken).filter(Boolean))].map((day) => ({
+        ...slot,
+        day,
+        days: [day],
+        startMins,
+        endMins,
+      }));
+    });
+    const slots = storedSlots.length ? storedSlots : parseScheduleSlots(c.schedule || c.time || "");
 
     const instructor = pickFirst(c.instructor, c.teacher, c.professor);
     const rooms = [...new Set(slots.map((s) => s.room).filter(Boolean))];
@@ -636,6 +721,7 @@
       ...c,
       subject,
       code: pickFirst(c.code, c.classCode),
+      rowKey: clean(c.rowKey),
       title: pickFirst(c.title, c.description),
       instructor,
       teacher: pickFirst(c.teacher, instructor),
@@ -647,7 +733,7 @@
   }
 
   function normalizeSavedSchedule(data) {
-    if (!data || typeof data !== "object") return null;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
 
     const meta = isPlainObject(data.meta) ? data.meta : {};
     const studentName = pickFirst(data.studentName, meta.studentName, meta.name);
@@ -756,7 +842,14 @@
       sessions = raw.sessions
         .map((s) => {
           const day = normalizeDayToken(s.day);
-          if (!day || typeof s.startMins !== "number" || typeof s.endMins !== "number") {
+          if (
+            !day ||
+            !Number.isInteger(s.startMins) ||
+            !Number.isInteger(s.endMins) ||
+            s.startMins < 0 ||
+            s.endMins > 1440 ||
+            s.endMins <= s.startMins
+          ) {
             return null;
           }
           const room = clean(s.room || "").toUpperCase();
@@ -801,203 +894,209 @@
   const catalogVersion = (obj) =>
     clean(obj?.updatedAt || obj?.generatedAt || obj?.harvestedAt || "");
 
-  function versionToMs(v) {
-    if (!v) return 0;
-    if (typeof v === "number") return v;
-    const ms = Date.parse(v);
-    return Number.isFinite(ms) ? ms : 0;
-  }
+  const hasValidOfferings = (obj) =>
+    Boolean(obj && Array.isArray(obj.offerings) && obj.offerings.length > 0);
 
-  function isBundledNewer(bundledVersion, storedVersion) {
-    const b = versionToMs(bundledVersion);
-    const s = versionToMs(storedVersion);
-    if (b && s) return b > s;
-    return Boolean(b) && !s;
-  }
-
-  function buildSubjects(offerings, provided) {
-    return Array.isArray(provided) && provided.length
-      ? provided
-      : [...new Set(offerings.map((o) => clean(o.subject).toUpperCase()).filter(Boolean))].sort();
-  }
-
-  function buildCatalog(json, source, fallbackVersion = null) {
-    const offerings = json.offerings.map(normalizeOffering);
-    const version = catalogVersion(json) || fallbackVersion || null;
+  function buildCatalog(json, source = "knightkit-catalog-proxy") {
+    const offerings = json.offerings.filter(isPlainObject).map(normalizeOffering);
+    const version = catalogVersion(json) || null;
     return {
-      schemaVersion: CATALOG_SCHEMA_VERSION,
       source,
       loadedAt: Date.now(),
       updatedAt: version,
       generatedAt: version,
       count: offerings.length,
-      subjects: buildSubjects(offerings, json.subjects),
+      subjects: [...new Set(offerings.map((o) => clean(o.subject).toUpperCase()).filter(Boolean))].sort(),
       offerings,
     };
   }
 
-  let memoryCatalogCache = null;
-  let catalogInflight = null;
+  function encodeBase64Utf8(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return btoa(bin);
+  }
 
-  async function fetchBundledJson() {
-    const res = await fetch(chrome.runtime.getURL(BUNDLED_CATALOG_PATH));
-    if (!res.ok) throw new Error(`HTTP ${res.status} loading ${BUNDLED_CATALOG_PATH}`);
-    const json = await res.json();
-    if (!Array.isArray(json?.offerings) || !json.offerings.length) {
-      throw new Error("Bundled catalog JSON has no offerings.");
+  async function solveSisChallenge(classCode) {
+    if (!HAS_DOM || window.location.hostname !== "sis.addu.edu.ph") return null;
+
+    const parser = new DOMParser();
+    const formRes = await fetch(SIS_SEARCH_ENDPOINT, { credentials: "include" });
+    if (!formRes.ok) return null;
+
+    const formDoc = parser.parseFromString(await formRes.text(), "text/html");
+    const buildId = formDoc.querySelector('input[name="form_build_id"]')?.value;
+    const token = formDoc.querySelector('input[name="form_token"]')?.value;
+    if (!buildId || !token) return null;
+
+    const payload = new URLSearchParams({
+      classcode: classCode,
+      op: "Search",
+      form_build_id: buildId,
+      form_token: token,
+      form_id: "inquiry_form",
+    });
+
+    const resultRes = await fetch(SIS_SEARCH_ENDPOINT, {
+      method: "POST",
+      body: payload,
+      credentials: "include",
+    });
+    if (!resultRes.ok) return null;
+
+    const resultDoc = parser.parseFromString(await resultRes.text(), "text/html");
+    const targetCode = clean(classCode).toUpperCase();
+
+    for (const tr of resultDoc.querySelectorAll("table tr")) {
+      if (tr.querySelector("table")) continue;
+      const cells = tr.querySelectorAll("td");
+      if (cells.length < 11) continue;
+
+      const rowCode = clean(cells[0].textContent);
+      if (rowCode.toUpperCase() === targetCode) {
+        return {
+          code: rowCode,
+          subject: clean(cells[1].textContent),
+          schedule: clean(cells[8].textContent),
+          teacher: clean(cells[9].textContent) || "TBA",
+        };
+      }
     }
-    return json;
+
+    return null;
   }
 
-  async function loadBundledCatalog() {
-    const normalized = buildCatalog(await fetchBundledJson(), BUNDLED_CATALOG_PATH);
-    memoryCatalogCache = normalized;
-    await Storage.set(CATALOG_STORAGE_KEY, normalized);
-    return normalized;
-  }
+  let catalogPromise = null;
 
-  function upgradeStoredCatalog(stored) {
-    if (!stored?.offerings?.length) return { catalog: null, migrated: false };
-    if (stored.schemaVersion === CATALOG_SCHEMA_VERSION) return { catalog: stored, migrated: false };
+  async function fetchRemoteCatalog(force = false) {
+    const cached = await Storage.get(CATALOG_STORAGE_KEY, null);
+    const meta = await Storage.get(CATALOG_META_STORAGE_KEY, { etag: null, lastChecked: 0 });
+    const hasCached = hasValidOfferings(cached);
 
-    const offerings = stored.offerings.map(normalizeOffering);
-    const version = catalogVersion(stored) || null;
-    return {
-      migrated: true,
-      catalog: {
-        ...stored,
-        schemaVersion: CATALOG_SCHEMA_VERSION,
-        updatedAt: version,
-        generatedAt: version,
-        count: offerings.length,
-        subjects: buildSubjects(offerings, stored.subjects),
-        offerings,
-      },
-    };
-  }
+    if (!force && hasCached && Date.now() - Number(meta?.lastChecked || 0) < CATALOG_TTL_MS) {
+      return buildCatalog(cached, "cache");
+    }
 
-  async function resolveCatalog() {
-    const { catalog: storedCatalog, migrated } = upgradeStoredCatalog(
-      await Storage.get(CATALOG_STORAGE_KEY, null)
-    );
-
-    let bundledJson = null;
     try {
-      bundledJson = await fetchBundledJson();
-    } catch (err) {
-      if (!storedCatalog) console.warn("[AdDU CatalogLoader] Failed loading bundled catalog:", err);
-    }
+      const url = force ? `${CATALOG_ENDPOINT}?force=1` : CATALOG_ENDPOINT;
+      let res = null;
 
-    if (bundledJson) {
-      const bundledVersion = catalogVersion(bundledJson);
-      const storedVersion = catalogVersion(storedCatalog);
-      const useBundled =
-        !storedCatalog ||
-        isBundledNewer(bundledVersion, storedVersion) ||
-        (storedCatalog.source === BUNDLED_CATALOG_PATH &&
-          bundledVersion &&
-          bundledVersion !== storedVersion);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const challengeRes = await fetch(CATALOG_CHALLENGE_ENDPOINT);
+        if (!challengeRes.ok) {
+          throw new Error(`HTTP ${challengeRes.status} fetching SIS challenge`);
+        }
 
-      if (useBundled) {
-        const fresh = buildCatalog(bundledJson, BUNDLED_CATALOG_PATH);
-        memoryCatalogCache = fresh;
-        await Storage.set(CATALOG_STORAGE_KEY, fresh);
-        return fresh;
+        const { code, token } = await challengeRes.json();
+        if (!code || !token) {
+          throw new Error("Malformed SIS challenge payload.");
+        }
+
+        const proof = await solveSisChallenge(code);
+        if (!proof) {
+          if (attempt === 0) continue;
+          throw new Error("Active SIS login required to verify catalog access.");
+        }
+
+        const headers = {
+          "X-Challenge-Token": token,
+          "X-Challenge-Proof": encodeBase64Utf8(JSON.stringify(proof)),
+        };
+        if (!force && meta?.etag && hasCached) {
+          headers["If-None-Match"] = meta.etag;
+        }
+
+        res = await fetch(url, { headers });
+        if (res.status === 401 && attempt === 0) {
+          res = null;
+          continue;
+        }
+        break;
       }
-    }
 
-    if (storedCatalog) {
-      memoryCatalogCache = storedCatalog;
-      if (migrated) await Storage.set(CATALOG_STORAGE_KEY, storedCatalog);
-      return storedCatalog;
-    }
-
-    return emptyCatalog();
-  }
-
-  async function loadCatalog(forceReload = false) {
-    if (forceReload) {
-      try {
-        return await loadBundledCatalog();
-      } catch (err) {
-        console.warn("[AdDU CatalogLoader] Failed loading bundled catalog:", err);
-        return emptyCatalog();
+      if (!res) {
+        throw new Error("SIS challenge verification failed.");
       }
-    }
 
-    if (memoryCatalogCache?.offerings?.length) return memoryCatalogCache;
-
-    if (!catalogInflight) {
-      catalogInflight = resolveCatalog()
-        .catch((err) => {
-          console.warn("[AdDU CatalogLoader] load failed:", err);
-          return emptyCatalog();
-        })
-        .finally(() => {
-          catalogInflight = null;
+      if (res.status === 304 && hasCached) {
+        await Storage.set(CATALOG_META_STORAGE_KEY, {
+          etag: meta.etag || null,
+          lastChecked: Date.now(),
         });
-    }
-    return catalogInflight;
-  }
-
-  async function saveCatalogPayload(json, sourceName = "imported.json") {
-    if (!Array.isArray(json?.offerings) || !json.offerings.length) {
-      throw new Error("Invalid catalog JSON: missing offerings array.");
-    }
-    const normalized = buildCatalog(json, sourceName, new Date().toISOString());
-    memoryCatalogCache = normalized;
-    await Storage.set(CATALOG_STORAGE_KEY, normalized);
-    return normalized;
-  }
-
-  function invalidateCatalog() {
-    memoryCatalogCache = null;
-    catalogInflight = null;
-  }
-
-  async function reloadCatalog() {
-    invalidateCatalog();
-    return loadCatalog();
-  }
-
-  Storage.onChanged(
-    (changes) => {
-      const change = changes[CATALOG_STORAGE_KEY];
-      if (!change) return;
-      const next = change.newValue;
-      if (!next?.offerings?.length || next.schemaVersion !== CATALOG_SCHEMA_VERSION) {
-        invalidateCatalog();
-        return;
+        return buildCatalog(cached, "cache");
       }
-      if (memoryCatalogCache?.loadedAt !== next.loadedAt) memoryCatalogCache = next;
-    },
-    { keys: [CATALOG_STORAGE_KEY] }
-  );
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching remote catalog`);
+      }
+
+      const fresh = await res.json();
+      if (!hasValidOfferings(fresh)) {
+        throw new Error("Remote catalog payload has no offerings.");
+      }
+
+      await Storage.set(CATALOG_STORAGE_KEY, fresh);
+      await Storage.set(CATALOG_META_STORAGE_KEY, {
+        etag: res.headers.get("ETag") || null,
+        lastChecked: Date.now(),
+      });
+      return buildCatalog(fresh, "remote");
+    } catch (err) {
+      warnOnce("remote catalog fetch failed", err);
+      if (hasCached) return buildCatalog(cached, "cache");
+      return emptyCatalog();
+    }
+  }
+
+  function loadCatalog(options = {}) {
+    const force = Boolean(options?.force);
+    if (force) catalogPromise = null;
+    if (!catalogPromise) {
+      catalogPromise = fetchRemoteCatalog(force).then((catalog) => {
+        if (!catalog.offerings.length) catalogPromise = null;
+        return catalog;
+      });
+    }
+    return catalogPromise;
+  }
 
   const SEMANTIC_LIGHT = {
-    "--ext-ok-bg": "#f0fdf4",
-    "--ext-ok-border": "#86efac",
-    "--ext-ok-text": "#14532d",
-    "--ext-warn-bg": "#fffbeb",
-    "--ext-warn-border": "#fcd34d",
-    "--ext-warn-text": "#92400e",
-    "--ext-bad-bg": "#fef2f2",
-    "--ext-bad-border": "#fecaca",
-    "--ext-bad-text": "#991b1b",
-    "--ext-overlay": "rgba(15, 23, 42, 0.58)",
+    "--ext-ok-bg": "#e8f9eb",
+    "--ext-ok-border": "#80bc8f",
+    "--ext-ok-text": "#085b2d",
+    "--ext-warn-bg": "#fbf3e1",
+    "--ext-warn-border": "#c6ab6a",
+    "--ext-warn-text": "#624b00",
+    "--ext-bad-bg": "#fff0ee",
+    "--ext-bad-border": "#e59b95",
+    "--ext-bad-text": "#813634",
+    "--ext-ok-solid": "#196537",
+    "--ext-ok-on": "#f8fbf9",
+    "--ext-warn-solid": "#ecbd3a",
+    "--ext-warn-on": "#251807",
+    "--ext-bad-solid": "#b51e26",
+    "--ext-bad-on": "#fdf9f9",
+    "--ext-overlay": "rgba(10, 22, 40, 0.56)",
   };
 
   const SEMANTIC_DARK = {
-    "--ext-ok-bg": "#052e16",
-    "--ext-ok-border": "#16a34a",
-    "--ext-ok-text": "#bbf7d0",
-    "--ext-warn-bg": "#451a03",
-    "--ext-warn-border": "#b45309",
-    "--ext-warn-text": "#fde68a",
-    "--ext-bad-bg": "#450a0a",
-    "--ext-bad-border": "#dc2626",
-    "--ext-bad-text": "#fecaca",
-    "--ext-overlay": "rgba(2, 6, 23, 0.72)",
+    "--ext-ok-bg": "#132b1a",
+    "--ext-ok-border": "#2b834b",
+    "--ext-ok-text": "#9edcae",
+    "--ext-warn-bg": "#2f2303",
+    "--ext-warn-border": "#8e6e00",
+    "--ext-warn-text": "#e3c885",
+    "--ext-bad-bg": "#381c1a",
+    "--ext-bad-border": "#b15652",
+    "--ext-bad-text": "#f9ada8",
+    "--ext-ok-solid": "#196537",
+    "--ext-ok-on": "#f8fbf9",
+    "--ext-warn-solid": "#ecbd3a",
+    "--ext-warn-on": "#251807",
+    "--ext-bad-solid": "#b51e26",
+    "--ext-bad-on": "#fdf9f9",
+    "--ext-overlay": "rgba(3, 6, 14, 0.74)",
   };
 
   const THEMES = [
@@ -1008,156 +1107,204 @@
       isDark: false,
       tokens: {
         "--ext-header": "#002855",
-        "--ext-bg": "#ffffff",
-        "--ext-surface": "#f8fafc",
-        "--ext-surface-hover": "#f1f5f9",
-        "--ext-border": "#cbd5e1",
-        "--ext-text": "#0f172a",
-        "--ext-muted": "#5b6b80",
+        "--ext-on-header": "#f8fafd",
+        "--ext-crest": "#61c3f9",
+        "--ext-bg": "#fcfeff",
+        "--ext-surface": "#f2f6fa",
+        "--ext-surface-hover": "#e6ecf2",
+        "--ext-border": "#c8d2dd",
+        "--ext-text": "#0f1a29",
+        "--ext-muted": "#414f61",
         "--ext-accent": "#002855",
-        "--ext-accent-hover": "#0a3d7a",
+        "--ext-accent-hover": "#194781",
         "--ext-accent-text": "#ffffff",
-        "--ext-highlight": "#0369a1",
+        "--ext-highlight": "#00527b",
+        "--ext-tip-bg": "#172232",
+        "--ext-tip-text": "#f5f7fa",
+        "--ext-tip-border": "#404e63",
+        "--ext-color-scheme": "light",
         ...SEMANTIC_LIGHT,
       },
     },
     {
       id: "midnight",
       name: "2. Midnight Slate",
-      swatch: "#38bdf8",
+      swatch: "#37b1ec",
       isDark: true,
       tokens: {
-        "--ext-header": "#020617",
-        "--ext-bg": "#0f172a",
-        "--ext-surface": "#1e293b",
-        "--ext-surface-hover": "#334155",
-        "--ext-border": "#334155",
-        "--ext-text": "#f1f5f9",
-        "--ext-muted": "#a9b6c9",
-        "--ext-accent": "#1d4ed8",
-        "--ext-accent-hover": "#2563eb",
-        "--ext-accent-text": "#ffffff",
-        "--ext-highlight": "#38bdf8",
+        "--ext-header": "#050b15",
+        "--ext-on-header": "#f3f5f9",
+        "--ext-crest": "#5bc4fc",
+        "--ext-bg": "#0e1725",
+        "--ext-surface": "#182231",
+        "--ext-surface-hover": "#232e3e",
+        "--ext-border": "#303b4c",
+        "--ext-text": "#e5eaf2",
+        "--ext-muted": "#afbbcc",
+        "--ext-accent": "#2261dd",
+        "--ext-accent-hover": "#2c6be7",
+        "--ext-accent-text": "#f9fafd",
+        "--ext-highlight": "#5bc4fc",
+        "--ext-tip-bg": "#2e394a",
+        "--ext-tip-text": "#e5eaf2",
+        "--ext-tip-border": "#5c6879",
+        "--ext-color-scheme": "dark",
         ...SEMANTIC_DARK,
       },
     },
     {
       id: "oled",
       name: "3. Pure OLED Black",
-      swatch: "#60a5fa",
+      swatch: "#6da5f8",
       isDark: true,
       tokens: {
         "--ext-header": "#000000",
-        "--ext-bg": "#05070c",
-        "--ext-surface": "#111622",
-        "--ext-surface-hover": "#1e2638",
-        "--ext-border": "#263042",
-        "--ext-text": "#f8fafc",
-        "--ext-muted": "#94a3b8",
-        "--ext-accent": "#2563eb",
-        "--ext-accent-hover": "#1d4ed8",
-        "--ext-accent-text": "#ffffff",
-        "--ext-highlight": "#60a5fa",
+        "--ext-on-header": "#f3f5f9",
+        "--ext-crest": "#7ab0f4",
+        "--ext-bg": "#090d14",
+        "--ext-surface": "#13171f",
+        "--ext-surface-hover": "#1e232b",
+        "--ext-border": "#2a2f38",
+        "--ext-text": "#e5eaf2",
+        "--ext-muted": "#a4aec0",
+        "--ext-accent": "#355ede",
+        "--ext-accent-hover": "#3d68e8",
+        "--ext-accent-text": "#f9fafd",
+        "--ext-highlight": "#7ab0f4",
+        "--ext-tip-bg": "#292e36",
+        "--ext-tip-text": "#e5eaf2",
+        "--ext-tip-border": "#555b68",
+        "--ext-color-scheme": "dark",
         ...SEMANTIC_DARK,
       },
     },
     {
       id: "matcha",
       name: "4. Davao Matcha",
-      swatch: "#34d399",
+      swatch: "#40be8a",
       isDark: true,
       tokens: {
-        "--ext-header": "#09120e",
-        "--ext-bg": "#102018",
-        "--ext-surface": "#183024",
-        "--ext-surface-hover": "#224232",
-        "--ext-border": "#2a523e",
-        "--ext-text": "#ecfdf5",
-        "--ext-muted": "#a7f3d0",
-        "--ext-accent": "#10b981",
-        "--ext-accent-hover": "#34d399",
-        "--ext-accent-text": "#022c22",
-        "--ext-highlight": "#34d399",
+        "--ext-header": "#020f08",
+        "--ext-on-header": "#f2f6f4",
+        "--ext-crest": "#5bcfa2",
+        "--ext-bg": "#071c13",
+        "--ext-surface": "#11271e",
+        "--ext-surface-hover": "#1c3329",
+        "--ext-border": "#294136",
+        "--ext-text": "#e3ece7",
+        "--ext-muted": "#aac0b5",
+        "--ext-accent": "#4fcc92",
+        "--ext-accent-hover": "#63dea3",
+        "--ext-accent-text": "#061b10",
+        "--ext-highlight": "#5bcfa2",
+        "--ext-tip-bg": "#273f34",
+        "--ext-tip-text": "#e3ece7",
+        "--ext-tip-border": "#566d62",
+        "--ext-color-scheme": "dark",
         ...SEMANTIC_DARK,
       },
     },
     {
       id: "sunrise",
       name: "5. Finster Amber",
-      swatch: "#fbbf24",
+      swatch: "#d2992e",
       isDark: true,
       tokens: {
-        "--ext-header": "#120a04",
-        "--ext-bg": "#221309",
-        "--ext-surface": "#331d0e",
-        "--ext-surface-hover": "#472814",
-        "--ext-border": "#593319",
-        "--ext-text": "#fffbeb",
-        "--ext-muted": "#fde68a",
-        "--ext-accent": "#f59e0b",
-        "--ext-accent-hover": "#fbbf24",
-        "--ext-accent-text": "#451a03",
-        "--ext-highlight": "#fbbf24",
+        "--ext-header": "#140802",
+        "--ext-on-header": "#f8f4f1",
+        "--ext-crest": "#e9b151",
+        "--ext-bg": "#231307",
+        "--ext-surface": "#2f1e10",
+        "--ext-surface-hover": "#3d2a1b",
+        "--ext-border": "#4b3728",
+        "--ext-text": "#f0e8e2",
+        "--ext-muted": "#c9b7a9",
+        "--ext-accent": "#f7ad30",
+        "--ext-accent-hover": "#ffc36d",
+        "--ext-accent-text": "#1f1303",
+        "--ext-highlight": "#e9b151",
+        "--ext-tip-bg": "#493526",
+        "--ext-tip-text": "#f0e8e2",
+        "--ext-tip-border": "#776455",
+        "--ext-color-scheme": "dark",
         ...SEMANTIC_DARK,
       },
     },
     {
       id: "cyberpunk",
       name: "6. Cyberpunk Neon",
-      swatch: "#f43f5e",
+      swatch: "#ec7e8e",
       isDark: true,
       tokens: {
-        "--ext-header": "#080114",
-        "--ext-bg": "#12042b",
-        "--ext-surface": "#1e0945",
-        "--ext-surface-hover": "#2c0e63",
-        "--ext-border": "#581c87",
-        "--ext-text": "#f8fafc",
-        "--ext-muted": "#e879f9",
-        "--ext-accent": "#e11d48",
-        "--ext-accent-hover": "#be123c",
-        "--ext-accent-text": "#ffffff",
-        "--ext-highlight": "#22d3ee",
+        "--ext-header": "#0d061a",
+        "--ext-on-header": "#f5f4f9",
+        "--ext-crest": "#44cbd9",
+        "--ext-bg": "#190f2b",
+        "--ext-surface": "#251b39",
+        "--ext-surface-hover": "#332849",
+        "--ext-border": "#44385c",
+        "--ext-text": "#ece7f0",
+        "--ext-muted": "#c1b7c9",
+        "--ext-accent": "#ca2251",
+        "--ext-accent-hover": "#d42f59",
+        "--ext-accent-text": "#fdf9f9",
+        "--ext-highlight": "#44cbd9",
+        "--ext-tip-bg": "#3e3356",
+        "--ext-tip-text": "#ece7f0",
+        "--ext-tip-border": "#706482",
+        "--ext-color-scheme": "dark",
         ...SEMANTIC_DARK,
       },
     },
     {
       id: "lavender",
       name: "7. Lavender Dusk",
-      swatch: "#c084fc",
+      swatch: "#b290ec",
       isDark: true,
       tokens: {
-        "--ext-header": "#0f081c",
-        "--ext-bg": "#1b1033",
-        "--ext-surface": "#28194a",
-        "--ext-surface-hover": "#372363",
-        "--ext-border": "#4c3287",
-        "--ext-text": "#f5f3ff",
-        "--ext-muted": "#c4b5fd",
-        "--ext-accent": "#7c3aed",
-        "--ext-accent-hover": "#6d28d9",
-        "--ext-accent-text": "#ffffff",
-        "--ext-highlight": "#d8b4fe",
+        "--ext-header": "#0d0719",
+        "--ext-on-header": "#f5f4f9",
+        "--ext-crest": "#ccadf1",
+        "--ext-bg": "#1a132b",
+        "--ext-surface": "#251d38",
+        "--ext-surface-hover": "#312947",
+        "--ext-border": "#413957",
+        "--ext-text": "#eae8f1",
+        "--ext-muted": "#bcb7cb",
+        "--ext-accent": "#764ed7",
+        "--ext-accent-hover": "#7f57e1",
+        "--ext-accent-text": "#fafafd",
+        "--ext-highlight": "#ccadf1",
+        "--ext-tip-bg": "#3c3453",
+        "--ext-tip-text": "#eae8f1",
+        "--ext-tip-border": "#6c6580",
+        "--ext-color-scheme": "dark",
         ...SEMANTIC_DARK,
       },
     },
     {
       id: "espresso",
       name: "8. Espresso Mocha",
-      swatch: "#d7a882",
+      swatch: "#daa47b",
       isDark: true,
       tokens: {
-        "--ext-header": "#100a07",
-        "--ext-bg": "#1f140e",
-        "--ext-surface": "#2e1e15",
-        "--ext-surface-hover": "#3f2a1e",
-        "--ext-border": "#543828",
-        "--ext-text": "#fdf8f5",
-        "--ext-muted": "#d7ccc8",
-        "--ext-accent": "#d7a882",
-        "--ext-accent-hover": "#e7cbb5",
-        "--ext-accent-text": "#271811",
-        "--ext-highlight": "#e7cbb5",
+        "--ext-header": "#120904",
+        "--ext-on-header": "#f9f4f1",
+        "--ext-crest": "#e8ae7b",
+        "--ext-bg": "#21140c",
+        "--ext-surface": "#2c1e15",
+        "--ext-surface-hover": "#3a2a21",
+        "--ext-border": "#47372d",
+        "--ext-text": "#f0e7e2",
+        "--ext-muted": "#cab6ab",
+        "--ext-accent": "#daa47b",
+        "--ext-accent-hover": "#edb58c",
+        "--ext-accent-text": "#221205",
+        "--ext-highlight": "#e8ae7b",
+        "--ext-tip-bg": "#46352c",
+        "--ext-tip-text": "#f0e7e2",
+        "--ext-tip-border": "#756359",
+        "--ext-color-scheme": "dark",
         ...SEMANTIC_DARK,
       },
     },
@@ -1390,27 +1537,21 @@
     DAY_ORDER_ALL,
     DAY_NAMES,
     BUILDINGS,
-    BLDG_NAMES: BUILDINGS,
     clean,
     stripStars,
     sleep,
+    isPlainObject,
     escapeHtml,
     escapeAttr,
-    escapeRegex,
     toNumber,
-    safeJsonParse,
     stableHash,
-    csvCell,
     csvRow,
     downloadBlob,
     modalA11y,
     manilaClock,
     formatManilaDateTime,
-    parseTimeToken,
     formatMins,
     normalizeDayToken,
-    parseDays,
-    extractRoom,
     resolveBuilding,
     parseScheduleSlots,
     summarizeSlots,
@@ -1419,24 +1560,19 @@
     normalizeDeadlines,
     normalizeCourseTitle,
     matchCourseTitle,
+    courseTermRank,
     SUBJECT_CODE_RE,
     isSubjectCode,
     subjectKey,
-    subjectQueryVariants,
   };
 
   root.AdduCompanion.CatalogLoader = {
-    STORAGE_KEY: CATALOG_STORAGE_KEY,
-    BUNDLED_PATH: BUNDLED_CATALOG_PATH,
-    SCHEMA_VERSION: CATALOG_SCHEMA_VERSION,
+    ENDPOINT: CATALOG_ENDPOINT,
+    BUNDLED_PATH: CATALOG_ENDPOINT,
     load: loadCatalog,
-    reload: reloadCatalog,
-    invalidate: invalidateCatalog,
-    resetToBundled: loadBundledCatalog,
-    saveCatalog: saveCatalogPayload,
-    normalizeOffering,
+    refresh: () => loadCatalog({ force: true }),
     getVersion: catalogVersion,
-    getCached: () => memoryCatalogCache,
+    getMeta: () => Storage.get(CATALOG_META_STORAGE_KEY, { etag: null, lastChecked: 0 }),
   };
 
   root.AdduCompanion.ExtensionTheme = {
@@ -1458,4 +1594,147 @@
   };
 
   if (HAS_DOM) initExtensionTheme().catch(() => {});
+})();
+
+(() => {
+  const AC = globalThis.AdduCompanion;
+  const KEY = "kk_dock_pos";
+  const SIZE = 44;
+  const GAP = 10;
+
+  async function attach(panel) {
+    document.getElementById("kk-dock")?.remove();
+    const dock = document.createElement("button");
+    dock.type = "button";
+    dock.id = "kk-dock";
+    dock.textContent = "♞";
+    dock.title = "KnightKit";
+    dock.setAttribute("aria-label", "KnightKit");
+    dock.setAttribute("aria-controls", panel.id);
+    dock.setAttribute("aria-expanded", "false");
+    panel.classList.add("kk-docked");
+    document.body.appendChild(dock);
+
+    let pos = { side: "right", y: 0.75 };
+    const freeHeight = () => Math.max(0, innerHeight - SIZE - GAP * 2);
+    const clamp = (v, max) => Math.min(Math.max(v, GAP), Math.max(GAP, max));
+    const leftFor = (side) => (side === "left" ? GAP : document.documentElement.clientWidth - SIZE - GAP);
+
+    function place() {
+      const top = GAP + pos.y * freeHeight();
+      dock.style.left = `${leftFor(pos.side)}px`;
+      dock.style.top = `${top}px`;
+      const down = top < innerHeight / 2;
+      const s = panel.style;
+      s.left = pos.side === "left" ? `${SIZE + GAP * 2}px` : "auto";
+      s.right = pos.side === "right" ? `${SIZE + GAP * 2}px` : "auto";
+      s.top = down ? `${top}px` : "auto";
+      s.bottom = down ? "auto" : `${innerHeight - top - SIZE}px`;
+      s.maxHeight = `${(down ? innerHeight - top : top + SIZE) - GAP}px`;
+      panel.dataset.kkGrow = down ? "down" : "up";
+    }
+
+    function setOpen(open) {
+      if (open) place();
+      panel.classList.toggle("kk-open", open);
+      dock.setAttribute("aria-expanded", String(open));
+    }
+    const close = () => {
+      setOpen(false);
+      dock.focus();
+    };
+
+    const min = panel.querySelector("#addu-tf-min");
+    if (min) {
+      min.textContent = "\u2715";
+      min.title = "Close";
+      min.setAttribute("aria-label", "Close");
+      min.removeAttribute("aria-expanded");
+    }
+    panel.addEventListener("click", (e) => {
+      if (!e.target.closest("#addu-tf-min")) return;
+      e.stopPropagation();
+      close();
+    }, true);
+
+    panel.addEventListener("keydown", (e) => {
+      const bar = panel.querySelector("#addu-hub-bar");
+      if (e.key === "Escape" && (!bar || bar.hidden)) close();
+    }, true);
+
+    let drag = null;
+    let moved = false;
+    let dragFrame = 0;
+    dock.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      moved = false;
+      drag = { x: e.clientX, y: e.clientY, left: dock.offsetLeft, top: dock.offsetTop, dx: 0, dy: 0 };
+      dock.setPointerCapture(e.pointerId);
+    });
+    dock.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      drag.dx = e.clientX - drag.x;
+      drag.dy = e.clientY - drag.y;
+      if (!moved && Math.hypot(drag.dx, drag.dy) < 5) return;
+      if (!moved) {
+        moved = true;
+        setOpen(false);
+        dock.classList.add("is-dragging");
+      }
+      if (dragFrame) return;
+      dragFrame = requestAnimationFrame(() => {
+        dragFrame = 0;
+        if (!drag) return;
+        const left = clamp(drag.left + drag.dx, leftFor("right"));
+        const top = clamp(drag.top + drag.dy, innerHeight - SIZE - GAP);
+        dock.style.transform = `translate3d(${left - drag.left}px, ${top - drag.top}px, 0)`;
+      });
+    });
+    const save = () => AC.Storage.set(KEY, pos);
+    const release = (e) => {
+      if (!drag) return;
+      if (moved && e) {
+        drag.dx = e.clientX - drag.x;
+        drag.dy = e.clientY - drag.y;
+      }
+      if (dragFrame) cancelAnimationFrame(dragFrame);
+      dragFrame = 0;
+      const finalLeft = clamp(drag.left + drag.dx, leftFor("right"));
+      const finalTop = clamp(drag.top + drag.dy, innerHeight - SIZE - GAP);
+      const shouldPlace = moved;
+      drag = null;
+      if (!shouldPlace) return;
+      pos = {
+        side: finalLeft + SIZE / 2 < innerWidth / 2 ? "left" : "right",
+        y: freeHeight() ? Math.min(Math.max((finalTop - GAP) / freeHeight(), 0), 1) : 0,
+      };
+      dock.style.transform = "";
+      place();
+      dock.classList.remove("is-dragging");
+      save();
+    };
+    dock.addEventListener("pointerup", release);
+    dock.addEventListener("pointercancel", release);
+    dock.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && panel.classList.contains("kk-open")) setOpen(false);
+    });
+    dock.addEventListener("click", (e) => {
+      if (moved && e.detail) return;
+      setOpen(!panel.classList.contains("kk-open"));
+    });
+    addEventListener("resize", place);
+
+    dock.style.visibility = "hidden";
+    try {
+      const saved = await AC.Storage.get(KEY, null);
+      if (saved && Number.isFinite(saved.y)) {
+        pos = { side: saved.side === "left" ? "left" : "right", y: Math.min(Math.max(saved.y, 0), 1) };
+      }
+    } finally {
+      place();
+      dock.style.visibility = "";
+    }
+  }
+
+  AC.Dock = { attach };
 })();

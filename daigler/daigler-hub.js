@@ -10,11 +10,11 @@
   const SOON_MS = 24 * 3600 * 1000;
 
   const TOOLS = [
-    { id: "addu-dg-dark", icon: "🌙", title: "Dark Theme", desc: "Darken Daigler pages", toggle: true },
-    { id: "addu-dg-focus", icon: "📖", title: "Focus Reader", desc: "Hide drawers and center the content", toggle: true },
-    { id: "addu-dg-due", icon: "⏰", title: "Due Soon Board", desc: "Upcoming assignments and quizzes" },
-    { id: "addu-dg-beadle", icon: "📋", title: "Beadle Roster", desc: "A–Z attendance for this course" },
-    { id: "addu-dg-unhide", icon: "👁", title: "Unhide Courses", desc: "Restore archived dashboard cards" },
+    { id: "addu-dg-dark", icon: "🌙", title: "Dark Mode", desc: "Darken Daigler pages", toggle: true },
+    { id: "addu-dg-focus", icon: "📖", title: "Focus Reader", desc: "Hide side panels", toggle: true },
+    { id: "addu-dg-due", icon: "⏰", title: "Due Soon", desc: "Upcoming assignments & quizzes" },
+    { id: "addu-dg-beadle", icon: "📋", title: "Beadle Roster", desc: "Attendance list for this course" },
+    { id: "addu-dg-unhide", icon: "👁", title: "Show Hidden", desc: "Restore hidden courses" },
   ];
 
   const byId = (id) => document.getElementById(id);
@@ -35,7 +35,7 @@
       return await fn();
     } catch (err) {
       console.warn(`[AdDU DaiglerHub] ${label} failed:`, err);
-      setStatus(`${label} failed. Reload the page and try again.`, "err");
+      setStatus(`${label} failed. Reload the page.`, "err");
       return undefined;
     }
   }
@@ -72,7 +72,7 @@
     const { overlay } = DaiglerTools.createModal({
       id: "addu-dg-due-modal",
       title: "Due Soon",
-      subtitle: "Daigler25 assignments and quizzes",
+      subtitle: "Assignments & quizzes",
       actions: `
         <button type="button" class="addu-tf-btn" data-dg-done-toggle aria-pressed="false">Show done</button>
         <button type="button" class="addu-tf-btn addu-tf-btn--primary" data-dg-refresh>Refresh</button>`,
@@ -125,7 +125,7 @@
               </div>`;
             })
             .join("")
-        : `<p class="addu-tf-muted">Nothing due. Open your Dashboard or press Refresh to sync.</p>`;
+        : `<p class="addu-tf-muted">Nothing due. Press Refresh to sync.</p>`;
       if (visible.length) animateRows = false;
     }
 
@@ -139,7 +139,7 @@
       const result = await DaiglerBridge.syncDeadlines({ force });
       note.textContent =
         result.calendarOk === false
-          ? "Could not read the Daigler calendar. Showing what is saved."
+          ? "Couldn't sync. Showing saved items."
           : "";
       await load();
     }
@@ -185,16 +185,16 @@
       <div class="addu-tf-header">
         <div class="addu-tf-title-group">
           <span class="addu-tf-crest"></span>
-          <span class="addu-tf-title">KnightKit · Daigler</span>
+          <span class="addu-tf-title">KnightKit</span>
         </div>
         <div class="addu-tf-head-actions">
-          <button type="button" class="addu-tf-icon-btn" id="addu-tf-privacy-btn" title="Toggle Privacy Blur (Alt+B)" aria-label="Toggle Privacy Blur">👁</button>
-          <button type="button" class="addu-tf-icon-btn" id="addu-tf-min" title="Minimize" aria-label="Minimize" aria-expanded="true">−</button>
+          <button type="button" class="addu-tf-icon-btn" id="addu-tf-privacy-btn" title="Privacy blur (Alt+B)" aria-label="Privacy blur">👁</button>
+          <button type="button" class="addu-tf-icon-btn" id="addu-tf-min" title="Close" aria-label="Close">✕</button>
         </div>
       </div>
 
       <div class="addu-tf-body">
-        <div class="addu-dg-tabs" role="tablist" aria-label="Companion views" data-active="tools">
+        <div class="addu-dg-tabs" role="tablist" aria-label="Views" data-active="tools">
           <button type="button" role="tab" id="addu-dg-tab-tools" class="addu-dg-tab" data-view="tools" aria-selected="true" aria-controls="addu-dg-view-tools">Tools</button>
           <button type="button" role="tab" id="addu-dg-tab-settings" class="addu-dg-tab" data-view="settings" aria-selected="false" aria-controls="addu-dg-view-settings">Settings</button>
         </div>
@@ -204,17 +204,17 @@
         </div>
 
         <div class="addu-dg-view" id="addu-dg-view-settings" role="tabpanel" aria-labelledby="addu-dg-tab-settings" hidden>
-          <label class="addu-dg-section" for="addu-dg-theme-select">Daigler page theme</label>
+          <label class="addu-dg-section" for="addu-dg-theme-select">Page theme</label>
           <select id="addu-dg-theme-select" class="addu-tf-select addu-tf-select--xs">
             ${themes
               .map(
                 (t) =>
-                  `<option value="${escAttr(t.id)}">${esc(t.id === "light" ? "Light (Moodle default)" : t.name)}</option>`
+                  `<option value="${escAttr(t.id)}">${esc(t.id === "light" ? "Light (default)" : t.name)}</option>`
               )
               .join("")}
           </select>
 
-          <span class="addu-dg-section">Extension theme (panel and pop-ups)</span>
+          <span class="addu-dg-section">KnightKit theme</span>
           <div class="addu-tf-theme-grid">
             ${themes
               .map(
@@ -229,15 +229,15 @@
               .join("")}
           </div>
 
-          <span class="addu-dg-section">Privacy Blur</span>
+          <span class="addu-dg-section">Privacy blur</span>
           <label class="addu-tf-blur-opt">
-            <input type="checkbox" id="addu-dg-privacy"> Blur names, avatars and grades
+            <input type="checkbox" id="addu-dg-privacy"> Blur names, photos and grades
           </label>
           <span class="addu-dg-hint">Shortcut: Alt+B</span>
 
-          <span class="addu-dg-section">Course renamer</span>
+          <span class="addu-dg-section">Course names</span>
           <span class="addu-dg-hint" id="addu-dg-renamer"></span>
-          <button type="button" class="addu-tf-btn addu-tf-btn--xs" id="addu-dg-rescan">Run again</button>
+          <button type="button" class="addu-tf-btn addu-tf-btn--xs" id="addu-dg-rescan">Rerun</button>
         </div>
 
         <div class="addu-dg-status" id="addu-dg-status" role="status" aria-live="polite"></div>
@@ -263,8 +263,8 @@
     byId("addu-dg-renamer").textContent = !s.lastRun
       ? "Not run yet."
       : !s.sisClasses
-        ? "No saved SIS schedule. Scan your enrollment on SIS first."
-        : `${s.sisClasses} SIS classes · ${s.matched} courses matched on this page · ${s.renamed} renamed · ${s.hidden} hidden`;
+        ? "No SIS schedule yet. Scan it on SIS first."
+        : `${s.matched} matched \u00b7 ${s.renamed} renamed \u00b7 ${s.hidden} hidden`;
   }
 
   function showView(name) {
@@ -285,7 +285,7 @@
       tab.addEventListener("click", () => showView(tab.dataset.view));
     });
 
-    bind(byId("addu-dg-dark"), "Dark theme", async () => {
+    bind(byId("addu-dg-dark"), "Dark mode", async () => {
       await DaiglerTools.toggleDarkTheme();
       syncControls();
     });
@@ -293,19 +293,19 @@
       await DaiglerTools.toggleFocusReader();
       syncControls();
     });
-    bind(byId("addu-dg-due"), "Due Soon board", openDueBoard);
+    bind(byId("addu-dg-due"), "Due Soon", openDueBoard);
     bind(byId("addu-dg-beadle"), "Beadle roster", () => DaiglerTools.openBeadleRosterModal());
-    bind(byId("addu-dg-unhide"), "Unhide courses", async () => {
+    bind(byId("addu-dg-unhide"), "Show hidden", async () => {
       await DaiglerBridge.unhideAllCourses();
-      setStatus("All archived courses are visible again.");
+      setStatus("Courses restored.");
     });
-    bind(byId("addu-dg-rescan"), "Course renamer", async () => {
+    bind(byId("addu-dg-rescan"), "Course names", async () => {
       await DaiglerBridge.syncAndRenameCourses();
       syncRenamerStatus();
     });
 
     byId("addu-dg-theme-select").addEventListener("change", (e) =>
-      guard("Dark theme", async () => {
+      guard("Page theme", async () => {
         await DaiglerTools.setDaiglerTheme(e.target.value);
         syncControls();
       })
@@ -315,8 +315,16 @@
       bind(btn, "Extension theme", () => ExtensionTheme.setTheme(btn.dataset.extThemeOpt));
     });
 
+    Storage.onChanged(
+      (changes) => {
+        DaiglerTools.applyStoredChanges(changes);
+        syncControls();
+      },
+      { keys: ["addu_daigler_theme", "addu_daigler_focus_mode"] }
+    );
+
     const togglePrivacy = () =>
-      guard("Privacy Blur", async () => {
+      guard("Privacy blur", async () => {
         if (!Privacy) throw new Error("Privacy module missing");
         byId("addu-dg-privacy").checked = await Privacy.toggle();
       });
@@ -328,38 +336,6 @@
       },
       { keys: [KEY_PRIVACY] }
     );
-
-    const minBtn = byId("addu-tf-min");
-    let collapseTimer = null;
-    const reduced = () => {
-      try {
-        return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      } catch (_) {
-        return false;
-      }
-    };
-    const paintMinimized = (minimized) => {
-      minBtn.textContent = minimized ? "+" : "−";
-      minBtn.title = minimized ? "Expand" : "Minimize";
-      minBtn.setAttribute("aria-label", minBtn.title);
-      minBtn.setAttribute("aria-expanded", String(!minimized));
-    };
-    minBtn.addEventListener("click", () => {
-      clearTimeout(collapseTimer);
-      const willMinimize = !panel.classList.contains("is-minimized");
-      if (willMinimize && !reduced()) {
-        panel.classList.add("is-collapsing");
-        paintMinimized(true);
-        collapseTimer = setTimeout(() => {
-          panel.classList.remove("is-collapsing");
-          panel.classList.add("is-minimized");
-        }, 170);
-        return;
-      }
-      panel.classList.remove("is-collapsing");
-      panel.classList.toggle("is-minimized", willMinimize);
-      paintMinimized(willMinimize);
-    });
   }
 
   async function initDaiglerHub() {
@@ -368,17 +344,18 @@
     const panel = document.createElement("aside");
     panel.id = "addu-tf-panel";
     panel.className = "addu-dg-panel addu-kk-panel";
-    panel.setAttribute("aria-label", "KnightKit · Daigler");
+    panel.setAttribute("aria-label", "KnightKit");
 
     await guard("Extension theme", () => ExtensionTheme.init());
-    await guard("Dark theme", () => DaiglerTools.initThemes());
+    await guard("Dark mode", () => DaiglerTools.initThemes());
 
     panel.innerHTML = panelMarkup();
     document.body.appendChild(panel);
     wirePanel(panel);
     syncControls();
+    await guard("Launcher", () => window.AdduCompanion.Dock?.attach(panel));
 
-    await guard("Privacy Blur", async () => {
+    await guard("Privacy blur", async () => {
       await Privacy.init();
       byId("addu-dg-privacy").checked = Privacy.isEnabled();
       byId("addu-tf-privacy-btn").classList.toggle("is-active", Privacy.isEnabled());

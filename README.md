@@ -8,9 +8,9 @@ KnightKit is a Chrome/Edge browser extension for Ateneo de Davao University stud
 
 ### SIS
 
-- Auto professor lookup, with Block and Mixed tags shown next to each class
-- Interactive weekly timetable with Building Sprint and Lunch Gap warnings
-- 5 phone lockscreen wallpaper presets generated from your schedule
+- Auto professor lookup, with Block and Mixed tags shown next to each class. The full course catalog comes pre-bundled with the extension (`data/addu_full_catalog.json`), so there is nothing to download or import
+- Interactive weekly timetable
+- 5 wallpaper layouts for phone, tablet and desktop, generated from your schedule
 - `.ics` calendar export
 - Vacant classroom finder
 - Zero-server friend schedule matcher
@@ -23,7 +23,7 @@ KnightKit is a Chrome/Edge browser extension for Ateneo de Davao University stud
 - Course auto-renamer and hider
 - Inline PDF viewer
 - Alphabetical beadle roster
-- Submission receipt vault
+- Automatic submission receipt capture, included in academic archive exports
 - Session keep-alive
 
 ### Cross-Site & Privacy
@@ -36,7 +36,7 @@ KnightKit is a Chrome/Edge browser extension for Ateneo de Davao University stud
 
 ## Privacy & Local Storage
 
-Everything runs 100% locally in `chrome.storage.local`. There are no external servers, no analytics, and the extension never has access to your AdDUNET password. Your data stays in your browser unless you export it yourself.
+Everything runs 100% locally: your data is kept in your browser's extension storage, and the course catalog ships inside the extension. There are no external servers, no analytics, and the extension never has access to your AdDUNET password. Your data stays in your browser unless you export it yourself.
 
 ## How to Install (Takes ~1 Minute)
 
