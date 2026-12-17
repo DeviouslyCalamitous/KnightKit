@@ -15,7 +15,7 @@
     return;
   }
 
-  const { clean, escapeHtml: esc, escapeAttr: escAttr } = Utils;
+  const { clean, escapeHtml: esc, escapeAttr: escAttr, nonEmpty } = Utils;
 
   const Privacy = AC.Privacy || {
     FILTER_LABELS: [],
@@ -99,8 +99,6 @@
       return fallback;
     }
   }
-
-  const nonEmpty = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => clean(v)));
 
   const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 

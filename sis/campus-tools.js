@@ -16,6 +16,8 @@
     escapeAttr: escAttr,
     formatMins: fmtMins,
     isPlainObject,
+    pad2,
+    toBase64Utf8,
   } = Utils;
 
   const DAYS = Utils.DAY_ORDER;
@@ -27,12 +29,11 @@
   const MAX_FRIEND_CLASSES = 14;
 
   const DAY_START_MINS = 7 * 60 + 30;
-  const DAY_END_MINS = 20 * 60 + 30;
+  const DAY_END_MINS = 21 * 60;
   const GAP_MIN_MINS = 30;
-  const GAP_END_MINS = DAY_END_MINS + 30;
+  const MIN_WINDOW_MINS = 30;
   const SKIP_ROOMS = new Set(["TBA", "ONLINE", "FIELD", "NONE", "N/A"]);
 
-  const pad2 = (n) => String(n).padStart(2, "0");
   const normKey = (s) => clean(s).toUpperCase().replace(/[^A-Z0-9]/g, "");
   const subjKey = (s) => Utils.subjectKey(s);
 
@@ -44,6 +45,49 @@
     return hours <= 23 && minutes <= 59 ? hours * 60 + minutes : fallback;
   };
   const toTimeValue = (mins) => `${pad2(Math.floor(mins / 60) % 24)}:${pad2(mins % 60)}`;
+
+  // Default Find-a-room window: now until the start of the user's next class.
+  // Falls back to the rest of the campus day, then to the next school day, when no class is left.
+  function defaultRoomWindow(sessions, clock = Utils.manilaClock()) {
+    const now = clock.minutes;
+    const classesOn = (day) => sessions.filter((s) => s.day === day).sort((a, b) => a.startMins - b.startMins);
+    const describe = (s) => `${s.subject || "class"} at ${fmtMins(s.startMins)}`;
+
+    if (DAYS.includes(clock.dayCode) && now < DAY_END_MINS) {
+      const next = classesOn(clock.dayCode).find((s) => s.startMins > now);
+      if (next) {
+        return {
+          day: clock.dayCode,
+          start: now,
+          end: next.startMins,
+          note: `From now until your next class (${describe(next)}).`,
+        };
+      }
+      if (DAY_END_MINS - now >= MIN_WINDOW_MINS) {
+        return {
+          day: clock.dayCode,
+          start: now,
+          end: DAY_END_MINS,
+          note: sessions.length
+            ? "No more classes today. Showing now until the end of the day."
+            : "Showing now until the end of the day. Scan your schedule to end at your next class.",
+        };
+      }
+    }
+
+    // The campus day is over, or it is Sunday: show the next school day from opening time.
+    const day = DAYS[(DAYS.indexOf(clock.dayCode) + 1) % DAYS.length];
+    const first = classesOn(day)[0];
+    const untilClass = Boolean(first) && first.startMins - DAY_START_MINS >= MIN_WINDOW_MINS;
+    return {
+      day,
+      start: DAY_START_MINS,
+      end: untilClass ? first.startMins : DAY_END_MINS,
+      note: untilClass
+        ? `${DAY_LABELS[day]}: from opening until your first class (${describe(first)}).`
+        : `${DAY_LABELS[day]}: the whole campus day.`,
+    };
+  }
 
   function setStatus(el, message, kind = "") {
     if (!el) return;
@@ -114,10 +158,16 @@
     if (roomIndexCache?.key === key && roomIndexCache.offeringsRef === offerings) return roomIndexCache;
 
     const roomMap = new Map();
+    const seenBookings = new Set();
     for (const off of offerings) {
       for (const s of slotsOf(off)) {
         const { room } = s;
         if (!room || SKIP_ROOMS.has(room) || !DAYS.includes(s.day)) continue;
+
+        // The catalog can list one class twice; keep a single booking per room/time/class.
+        const bookingKey = `${room}|${s.day}|${s.startMins}|${s.endMins}|${clean(off.code)}|${clean(off.subject)}`;
+        if (seenBookings.has(bookingKey)) continue;
+        seenBookings.add(bookingKey);
 
         let entry = roomMap.get(room);
         if (!entry) {
@@ -210,16 +260,6 @@
     return scored.slice(0, limit).map((x) => x.o);
   }
 
-  function toBase64Utf8(text) {
-    const bytes = new TextEncoder().encode(text);
-    const CHUNK = 0x8000;
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += CHUNK) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-    }
-    return btoa(binary);
-  }
-
   function fromBase64Utf8(b64) {
     const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -299,7 +339,7 @@
         for (const s of p.sessions) {
           if (s.day !== d) continue;
           const a = Math.max(DAY_START_MINS, s.startMins);
-          const b = Math.min(GAP_END_MINS, s.endMins);
+          const b = Math.min(DAY_END_MINS, s.endMins);
           if (b > a) busy.push([a, b]);
         }
       }
@@ -318,8 +358,8 @@
         if (bs - cursor >= GAP_MIN_MINS) gaps.push({ startMins: cursor, endMins: bs, duration: bs - cursor });
         cursor = Math.max(cursor, be);
       }
-      if (GAP_END_MINS - cursor >= GAP_MIN_MINS) {
-        gaps.push({ startMins: cursor, endMins: GAP_END_MINS, duration: GAP_END_MINS - cursor });
+      if (DAY_END_MINS - cursor >= GAP_MIN_MINS) {
+        gaps.push({ startMins: cursor, endMins: DAY_END_MINS, duration: DAY_END_MINS - cursor });
       }
       result[d] = gaps;
     }
@@ -347,10 +387,16 @@
     let lookupResults = [];
     const lookupPicked = [];
 
-    const clock = Utils.manilaClock();
-    const defaultDay = clock.dayCode === "Su" ? "M" : clock.dayCode;
-    const defaultStart = Math.min(Math.max(Math.ceil(clock.minutes / 30) * 30, DAY_START_MINS), 19 * 60 + 30);
-    const defaultEnd = Math.min(defaultStart + 90, 21 * 60);
+    const defaults = defaultRoomWindow(mySessions);
+    const defaultTimes = { start: toTimeValue(defaults.start), end: toTimeValue(defaults.end) };
+    const roomFilters = {
+      day: defaults.day,
+      ...defaultTimes,
+      bldg: "",
+      floor: "",
+      search: "",
+      showBusy: false,
+    };
 
     const overlay = document.createElement("div");
     overlay.id = "addu-ct-overlay";
@@ -432,58 +478,84 @@
           <label class="addu-ct-field"><span>Day</span>
             <select id="ct-day" class="addu-tf-select">
               ${DAYS.map(
-                (d) => `<option value="${escAttr(d)}" ${d === defaultDay ? "selected" : ""}>${esc(DAY_LABELS[d])}</option>`
+                (d) => `<option value="${escAttr(d)}" ${d === roomFilters.day ? "selected" : ""}>${esc(DAY_LABELS[d])}</option>`
               ).join("")}
             </select>
           </label>
           <label class="addu-ct-field"><span>From</span>
-            <input id="ct-start" type="time" class="addu-tf-input-sm" value="${toTimeValue(defaultStart)}" />
+            <input id="ct-start" type="time" class="addu-tf-input-sm" value="${escAttr(roomFilters.start)}" />
           </label>
           <label class="addu-ct-field"><span>To</span>
-            <input id="ct-end" type="time" class="addu-tf-input-sm" value="${toTimeValue(defaultEnd)}" />
+            <input id="ct-end" type="time" class="addu-tf-input-sm" value="${escAttr(roomFilters.end)}" />
           </label>
           <label class="addu-ct-field"><span>Building</span>
             <select id="ct-bldg" class="addu-tf-select">
               <option value="">All buildings</option>
               ${roomIdx.bldgs
-                .map(([code, name]) => `<option value="${escAttr(code)}">${esc(code)} \u2014 ${esc(name)}</option>`)
+                .map(
+                  ([code, name]) =>
+                    `<option value="${escAttr(code)}" ${code === roomFilters.bldg ? "selected" : ""}>${esc(code)} \u2014 ${esc(name)}</option>`
+                )
                 .join("")}
             </select>
           </label>
           <label class="addu-ct-field"><span>Floor</span>
-            <select id="ct-floor" class="addu-tf-select">
-              <option value="">All</option>
-              ${["1", "2", "3", "4", "5", "6", "7"].map((f) => `<option value="${f}">${f}F</option>`).join("")}
-            </select>
+            <select id="ct-floor" class="addu-tf-select"></select>
           </label>
           <label class="addu-ct-field"><span>Room</span>
-            <input id="ct-search" class="addu-tf-input-sm addu-ct-room-search" placeholder="e.g. F506" autocomplete="off" />
+            <input id="ct-search" class="addu-tf-input-sm addu-ct-room-search" placeholder="e.g. F506" autocomplete="off" value="${escAttr(roomFilters.search)}" />
           </label>
-          <label class="addu-ct-check"><input id="ct-show-busy" type="checkbox" /> <span>Show occupied</span></label>
+          <label class="addu-ct-check"><input id="ct-show-busy" type="checkbox" ${roomFilters.showBusy ? "checked" : ""} /> <span>Show occupied</span></label>
           </div>
         </div>
+        <p id="ct-defaults-note" class="addu-tf-muted"></p>
         <div id="ct-room-results" aria-live="polite"></div>
       `;
 
+      const floorsFor = (bldg) =>
+        [...new Set(roomIdx.rooms.filter((r) => !bldg || r.bldg === bldg).map((r) => r.floor))]
+          .filter((f) => f !== "?")
+          .sort((a, b) => Number(a) - Number(b));
+
+      // Only offer floors that exist in the chosen building.
+      const renderFloorOptions = () => {
+        const floors = floorsFor(roomFilters.bldg);
+        if (!floors.includes(roomFilters.floor)) roomFilters.floor = "";
+        $("#ct-floor").innerHTML = `<option value="">All</option>${floors
+          .map((f) => `<option value="${escAttr(f)}" ${f === roomFilters.floor ? "selected" : ""}>${esc(f)}F</option>`)
+          .join("")}`;
+      };
+
       const updateRooms = () => {
-        const day = $("#ct-day").value;
-        const startMins = toMins($("#ct-start").value, defaultStart);
-        const endMins = Math.max(startMins + 15, toMins($("#ct-end").value, defaultEnd));
+        Object.assign(roomFilters, {
+          day: $("#ct-day").value,
+          start: $("#ct-start").value,
+          end: $("#ct-end").value,
+          bldg: $("#ct-bldg").value,
+          floor: $("#ct-floor").value,
+          search: $("#ct-search").value,
+          showBusy: $("#ct-show-busy").checked,
+        });
+        const { day, bldg, floor, search, showBusy } = roomFilters;
+        const startMins = toMins(roomFilters.start, -1);
+        const endMins = toMins(roomFilters.end, -1);
         const resWrap = $("#ct-room-results");
+
+        $("#ct-defaults-note").textContent =
+          day === defaults.day && roomFilters.start === defaultTimes.start && roomFilters.end === defaultTimes.end
+            ? defaults.note
+            : "";
 
         if (!roomIdx.rooms.length) {
           resWrap.innerHTML = `<div class="addu-ct-empty">Room data failed to load. Reload the page.</div>`;
           return;
         }
+        if (startMins < 0 || endMins < 0 || endMins <= startMins) {
+          resWrap.innerHTML = `<div class="addu-ct-empty">Pick a From time and a later To time.</div>`;
+          return;
+        }
 
-        const { free, busy } = queryRooms(roomIdx.rooms, {
-          day,
-          startMins,
-          endMins,
-          bldg: $("#ct-bldg").value,
-          floor: $("#ct-floor").value,
-          search: $("#ct-search").value,
-        });
+        const { free, busy } = queryRooms(roomIdx.rooms, { day, startMins, endMins, bldg, floor, search });
 
         const freeCards = free
           .map(
@@ -500,7 +572,7 @@
           )
           .join("");
 
-        const busyCards = $("#ct-show-busy").checked
+        const busyCards = showBusy
           ? busy
               .map(
                 (r) => `
@@ -526,10 +598,15 @@
           }`;
       };
 
+      $("#ct-bldg").addEventListener("change", () => {
+        roomFilters.bldg = $("#ct-bldg").value;
+        renderFloorOptions();
+      });
       ["#ct-day", "#ct-start", "#ct-end", "#ct-bldg", "#ct-floor", "#ct-search", "#ct-show-busy"].forEach((sel) => {
         $(sel).addEventListener("input", updateRooms);
         $(sel).addEventListener("change", updateRooms);
       });
+      renderFloorOptions();
       updateRooms();
     }
 
@@ -820,11 +897,5 @@
     }
   }
 
-  AC.CampusTools = {
-    openModal,
-    encodeShareCode,
-    decodeShareCode,
-    searchOfferings,
-    getRoomIndex,
-  };
+  AC.CampusTools = { openModal };
 })();

@@ -318,10 +318,8 @@
   }
 
   async function fetchLedgerFromLink(href) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), LEDGER_FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(href, { credentials: "include", signal: ctrl.signal });
+      const res = await fetch(href, { credentials: "include", signal: AbortSignal.timeout(LEDGER_FETCH_TIMEOUT_MS) });
       if (!res.ok) return null;
       const html = await res.text();
       const text = new DOMParser().parseFromString(html, "text/html").body?.textContent || "";
@@ -329,8 +327,6 @@
       return m ? { balance: `₱${m[1]}`, updatedAt: Date.now() } : null;
     } catch {
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   }
 

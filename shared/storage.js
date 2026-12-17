@@ -41,15 +41,22 @@
   const CATALOG_STORAGE_KEY = "addu_full_catalog";
   const CATALOG_META_STORAGE_KEY = "addu_catalog_meta";
   const CATALOG_WORKER_BASE = "https://knightkit-catalog-proxy.deviouslycalamitous.workers.dev";
-  const CATALOG_ENDPOINT = `${CATALOG_WORKER_BASE}/catalog`;
-  const CATALOG_CHALLENGE_ENDPOINT = `${CATALOG_WORKER_BASE}/challenge`;
-  const SIS_SEARCH_ENDPOINT = "https://sis.addu.edu.ph/search_subjects";
+  const WORKER_MESSAGE = "addu_worker_fetch";
+  const WORKER_TIMEOUT_MS = 20000;
+  const SIS_HOST = "sis.addu.edu.ph";
+  const SIS_SEARCH_ENDPOINT = `https://${SIS_HOST}/search_subjects`;
+  const SIS_TIMEOUT_MS = 10000;
+  const SIS_TOKEN_TTL_MS = 5 * 60 * 1000;
   const CATALOG_TTL_MS = 30 * 60 * 1000;
+  const CATALOG_RETRY_MS = 5 * 60 * 1000;
   const THEME_STORAGE_KEY = "addu_ext_theme";
+  const EXT_UI = "#addu-tf-panel, .addu-tf-modal-backdrop";
 
   const clean = (str) => String(str ?? "").replace(/\s+/g, " ").trim();
   const stripStars = (str) => clean(String(str ?? "").replace(/\*/g, ""));
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const nonEmpty = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => clean(v)));
 
   const HTML_ESCAPES = {
     "&": "&amp;",
@@ -121,13 +128,12 @@
     const d = new Date(ms + 8 * 3600 * 1000);
     const dayIdx = d.getUTCDay();
     const secondsOfDay = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds();
-    const pad = (n) => String(n).padStart(2, "0");
     return {
       dayIdx,
       dayCode: ["Su", "M", "T", "W", "Th", "F", "Sa"][dayIdx],
       secondsOfDay,
       minutes: Math.floor(secondsOfDay / 60),
-      dateKey: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
+      dateKey: `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`,
     };
   }
 
@@ -250,10 +256,6 @@
 
     set(key, value) {
       return runStorage("set", { [key]: value }, () => true, false);
-    },
-
-    remove(key) {
-      return runStorage("remove", [key], () => true, false);
     },
 
     onChanged(callback, options = {}) {
@@ -852,7 +854,7 @@
           ) {
             return null;
           }
-          const room = clean(s.room || "").toUpperCase();
+          const room = clean(s.room || "").toUpperCase().replace(/[\s-]+/g, "");
           const bldg = resolveBuilding(room);
           return {
             day,
@@ -911,152 +913,228 @@
     };
   }
 
-  function encodeBase64Utf8(str) {
-    const bytes = new TextEncoder().encode(str);
-    let bin = "";
-    for (const b of bytes) bin += String.fromCharCode(b);
-    return btoa(bin);
+  function toBase64Utf8(text) {
+    const bytes = new TextEncoder().encode(text);
+    const CHUNK = 0x8000;
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    }
+    return btoa(binary);
+  }
+
+  const onSisHost = () => HAS_DOM && window.location.hostname === SIS_HOST;
+  const SIS_LOGIN_PATH_RE = /\/(?:user\/(?:login|logout|password)|login|logout)(?:[\/?#]|$)/i;
+  const SIS_CLASS_CODE_RE = /^\d{1,2}-\d{3,4}$/;
+  const SIS_COLUMN_FALLBACK = { code: 0, subject: 1, description: -1, schedule: 8, teacher: 9, sections: -1 };
+
+  async function sisRequest(init = {}) {
+    const res = await fetch(SIS_SEARCH_ENDPOINT, {
+      ...init,
+      credentials: "include",
+      signal: AbortSignal.timeout(SIS_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`SIS answered HTTP ${res.status}.`);
+    if (SIS_LOGIN_PATH_RE.test(new URL(res.url).pathname)) throw new Error("SIS session expired. Sign in again.");
+    return new DOMParser().parseFromString(await res.text(), "text/html");
+  }
+
+  let sisTokens = null;
+
+  async function readSisTokens(reuse) {
+    if (reuse && sisTokens && Date.now() - sisTokens.at < SIS_TOKEN_TTL_MS) return { ...sisTokens, reused: true };
+    const doc = await sisRequest();
+    const buildId = doc.querySelector('input[name="form_build_id"]')?.value;
+    const token = doc.querySelector('input[name="form_token"]')?.value;
+    if (!buildId || !token) {
+      sisTokens = null;
+      throw new Error("SIS search form unavailable. Sign in to SIS.");
+    }
+    sisTokens = { buildId, token, at: Date.now() };
+    return { ...sisTokens, reused: false };
+  }
+
+  function parseSisResults(doc) {
+    const rows = [];
+    let cols = null;
+    let found = false;
+
+    for (const tr of doc.querySelectorAll("table tr")) {
+      if (tr.querySelector("table")) continue;
+      const cells = [...tr.children]
+        .filter((el) => el.tagName === "TD" || el.tagName === "TH")
+        .map((el) => clean(el.textContent));
+      if (cells.length < 4) continue;
+
+      const heads = cells.map((c) => c.toUpperCase());
+      if (heads.some((h) => /SCHED/.test(h)) && heads.some((h) => /INSTRUCTOR|TEACHER|PROFESSOR/.test(h))) {
+        const col = (re, fallback) => {
+          const idx = heads.findIndex((h) => re.test(h));
+          return idx === -1 ? fallback : idx;
+        };
+        cols = {
+          code: col(/CLASS\s*(?:CODE|NO)/, SIS_COLUMN_FALLBACK.code),
+          subject: col(/^SUBJ/, SIS_COLUMN_FALLBACK.subject),
+          description: col(/DESC|TITLE/, SIS_COLUMN_FALLBACK.description),
+          schedule: col(/SCHED/, SIS_COLUMN_FALLBACK.schedule),
+          teacher: col(/INSTRUCTOR|TEACHER|PROFESSOR/, SIS_COLUMN_FALLBACK.teacher),
+          sections: col(/^SECTION/, SIS_COLUMN_FALLBACK.sections),
+        };
+        found = true;
+        continue;
+      }
+
+      const c = cols || SIS_COLUMN_FALLBACK;
+      if (cells.length <= Math.max(c.code, c.subject, c.schedule, c.teacher)) continue;
+      if (!SIS_CLASS_CODE_RE.test(cells[c.code])) continue;
+
+      found = true;
+      rows.push({
+        code: cells[c.code],
+        subject: cells[c.subject],
+        description: c.description >= 0 ? cells[c.description] || "" : "",
+        schedule: cells[c.schedule] || "",
+        teacher: cells[c.teacher] || "",
+        sections: c.sections >= 0 ? cells[c.sections] || "" : "",
+      });
+    }
+
+    return { rows, found };
+  }
+
+  const postSisSearch = async (query, tokens) =>
+    parseSisResults(
+      await sisRequest({
+        method: "POST",
+        body: new URLSearchParams({
+          classcode: query,
+          op: "Search",
+          form_build_id: tokens.buildId,
+          form_token: tokens.token,
+          form_id: "inquiry_form",
+        }),
+      })
+    );
+
+  async function searchSisSubjects(term) {
+    const query = clean(term);
+    if (!query || !onSisHost()) return [];
+
+    let tokens = await readSisTokens(true);
+    let result = await postSisSearch(query, tokens);
+    if (!result.found && tokens.reused) {
+      tokens = await readSisTokens(false);
+      result = await postSisSearch(query, tokens);
+    }
+    return result.rows;
   }
 
   async function solveSisChallenge(classCode) {
-    if (!HAS_DOM || window.location.hostname !== "sis.addu.edu.ph") return null;
-
-    const parser = new DOMParser();
-    const formRes = await fetch(SIS_SEARCH_ENDPOINT, { credentials: "include" });
-    if (!formRes.ok) return null;
-
-    const formDoc = parser.parseFromString(await formRes.text(), "text/html");
-    const buildId = formDoc.querySelector('input[name="form_build_id"]')?.value;
-    const token = formDoc.querySelector('input[name="form_token"]')?.value;
-    if (!buildId || !token) return null;
-
-    const payload = new URLSearchParams({
-      classcode: classCode,
-      op: "Search",
-      form_build_id: buildId,
-      form_token: token,
-      form_id: "inquiry_form",
-    });
-
-    const resultRes = await fetch(SIS_SEARCH_ENDPOINT, {
-      method: "POST",
-      body: payload,
-      credentials: "include",
-    });
-    if (!resultRes.ok) return null;
-
-    const resultDoc = parser.parseFromString(await resultRes.text(), "text/html");
-    const targetCode = clean(classCode).toUpperCase();
-
-    for (const tr of resultDoc.querySelectorAll("table tr")) {
-      if (tr.querySelector("table")) continue;
-      const cells = tr.querySelectorAll("td");
-      if (cells.length < 11) continue;
-
-      const rowCode = clean(cells[0].textContent);
-      if (rowCode.toUpperCase() === targetCode) {
-        return {
-          code: rowCode,
-          subject: clean(cells[1].textContent),
-          schedule: clean(cells[8].textContent),
-          teacher: clean(cells[9].textContent) || "TBA",
-        };
-      }
-    }
-
-    return null;
+    const target = clean(classCode).toUpperCase();
+    const row = (await searchSisSubjects(classCode)).find((r) => r.code.toUpperCase() === target);
+    return row
+      ? { code: row.code, subject: row.subject, schedule: row.schedule, teacher: row.teacher || "TBA" }
+      : null;
   }
 
   let catalogPromise = null;
 
-  async function fetchRemoteCatalog(force = false) {
-    const cached = await Storage.get(CATALOG_STORAGE_KEY, null);
-    const meta = await Storage.get(CATALOG_META_STORAGE_KEY, { etag: null, lastChecked: 0 });
-    const hasCached = hasValidOfferings(cached);
+  const CATALOG_META_DEFAULT = { etag: null, lastChecked: 0, failedAt: 0, lastError: "" };
+  const readCatalogMeta = async () => ({ ...CATALOG_META_DEFAULT, ...(await Storage.get(CATALOG_META_STORAGE_KEY, null)) });
+  const writeCatalogMeta = (meta, patch) => Storage.set(CATALOG_META_STORAGE_KEY, { ...meta, ...patch });
 
-    if (!force && hasCached && Date.now() - Number(meta?.lastChecked || 0) < CATALOG_TTL_MS) {
-      return buildCatalog(cached, "cache");
+  // Content scripts run under the page's CORS rules, so the extension's background worker makes
+  // the request. Only when that worker is unreachable does the caller try the network itself.
+  async function workerRequest(path, headers = {}) {
+    const url = `${CATALOG_WORKER_BASE}${path}`;
+    let reply = null;
+    try {
+      reply = await chrome.runtime.sendMessage({ type: WORKER_MESSAGE, url, headers });
+    } catch {}
+    if (Number.isInteger(reply?.status)) return reply;
+    if (reply?.error) throw new Error(reply.error);
+
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(WORKER_TIMEOUT_MS) });
+    return { status: res.status, etag: res.headers.get("ETag") || "", text: res.status === 304 ? "" : await res.text() };
+  }
+
+  async function requestCatalog(etag) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const challenge = await workerRequest("/challenge");
+      if (challenge.status !== 200) throw new Error(`HTTP ${challenge.status} fetching SIS challenge`);
+
+      const { code, token } = JSON.parse(challenge.text);
+      if (!code || !token) throw new Error("Malformed SIS challenge payload.");
+
+      const proof = await solveSisChallenge(code);
+      if (!proof) continue;
+
+      const headers = {
+        "X-Challenge-Token": token,
+        "X-Challenge-Proof": toBase64Utf8(JSON.stringify(proof)),
+      };
+      if (etag) headers["If-None-Match"] = etag;
+
+      const res = await workerRequest("/catalog", headers);
+      if (res.status === 401 && attempt === 0) continue;
+      return res;
+    }
+    throw new Error("Active SIS login required to verify catalog access.");
+  }
+
+  async function fetchRemoteCatalog() {
+    const cached = await Storage.get(CATALOG_STORAGE_KEY, null);
+    const meta = await readCatalogMeta();
+    const hasCached = hasValidOfferings(cached);
+    const fromCache = () => (hasCached ? buildCatalog(cached, "cache") : emptyCatalog());
+
+    if (!onSisHost() || !isAlive()) return fromCache();
+
+    const now = Date.now();
+    if (hasCached && (now - meta.lastChecked < CATALOG_TTL_MS || now - meta.failedAt < CATALOG_RETRY_MS)) {
+      return fromCache();
     }
 
     try {
-      const url = force ? `${CATALOG_ENDPOINT}?force=1` : CATALOG_ENDPOINT;
-      let res = null;
-
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const challengeRes = await fetch(CATALOG_CHALLENGE_ENDPOINT);
-        if (!challengeRes.ok) {
-          throw new Error(`HTTP ${challengeRes.status} fetching SIS challenge`);
-        }
-
-        const { code, token } = await challengeRes.json();
-        if (!code || !token) {
-          throw new Error("Malformed SIS challenge payload.");
-        }
-
-        const proof = await solveSisChallenge(code);
-        if (!proof) {
-          if (attempt === 0) continue;
-          throw new Error("Active SIS login required to verify catalog access.");
-        }
-
-        const headers = {
-          "X-Challenge-Token": token,
-          "X-Challenge-Proof": encodeBase64Utf8(JSON.stringify(proof)),
-        };
-        if (!force && meta?.etag && hasCached) {
-          headers["If-None-Match"] = meta.etag;
-        }
-
-        res = await fetch(url, { headers });
-        if (res.status === 401 && attempt === 0) {
-          res = null;
-          continue;
-        }
-        break;
-      }
-
-      if (!res) {
-        throw new Error("SIS challenge verification failed.");
-      }
+      const res = await requestCatalog(hasCached ? meta.etag : null);
 
       if (res.status === 304 && hasCached) {
-        await Storage.set(CATALOG_META_STORAGE_KEY, {
-          etag: meta.etag || null,
-          lastChecked: Date.now(),
-        });
+        await writeCatalogMeta(meta, { lastChecked: Date.now(), failedAt: 0, lastError: "" });
         return buildCatalog(cached, "cache");
       }
+      if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status} fetching remote catalog`);
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} fetching remote catalog`);
-      }
+      const fresh = JSON.parse(res.text);
+      if (!hasValidOfferings(fresh)) throw new Error("Remote catalog payload has no offerings.");
 
-      const fresh = await res.json();
-      if (!hasValidOfferings(fresh)) {
-        throw new Error("Remote catalog payload has no offerings.");
-      }
-
-      await Storage.set(CATALOG_STORAGE_KEY, fresh);
-      await Storage.set(CATALOG_META_STORAGE_KEY, {
-        etag: res.headers.get("ETag") || null,
+      // Keep the ETag only when the catalog it describes was actually cached.
+      const stored = await Storage.set(CATALOG_STORAGE_KEY, fresh);
+      await writeCatalogMeta(meta, {
+        etag: stored ? res.etag || null : null,
         lastChecked: Date.now(),
+        failedAt: 0,
+        lastError: stored ? "" : "Could not cache the catalog locally.",
       });
       return buildCatalog(fresh, "remote");
     } catch (err) {
-      warnOnce("remote catalog fetch failed", err);
-      if (hasCached) return buildCatalog(cached, "cache");
-      return emptyCatalog();
+      await writeCatalogMeta(meta, { failedAt: Date.now(), lastError: String(err?.message ?? err) });
+      console.debug("[AdDU Storage] remote catalog fetch failed:", err);
+      return fromCache();
     }
   }
 
-  function loadCatalog(options = {}) {
-    const force = Boolean(options?.force);
-    if (force) catalogPromise = null;
+  function loadCatalog() {
     if (!catalogPromise) {
-      catalogPromise = fetchRemoteCatalog(force).then((catalog) => {
-        if (!catalog.offerings.length) catalogPromise = null;
-        return catalog;
-      });
+      const pending = fetchRemoteCatalog()
+        .catch((err) => {
+          console.debug("[AdDU Storage] catalog load failed:", err);
+          return emptyCatalog();
+        })
+        .then((catalog) => {
+          if (!catalog.offerings.length && catalogPromise === pending) catalogPromise = null;
+          return catalog;
+        });
+      catalogPromise = pending;
     }
     return catalogPromise;
   }
@@ -1460,7 +1538,7 @@
 
   function modalA11y(overlay, options = {}) {
     if (!HAS_DOM || !overlay) return () => {};
-    const { dialog, onClose, closeOnEscape = true, initialFocus, suspendWhen } = options;
+    const { dialog, onClose, initialFocus } = options;
     const box = dialog || overlay;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const entry = { overlay };
@@ -1477,9 +1555,8 @@
 
     const onKeyDown = (ev) => {
       if (modalStack[modalStack.length - 1] !== entry) return;
-      if (suspendWhen && document.querySelector(suspendWhen)) return;
 
-      if (ev.key === "Escape" && closeOnEscape && typeof onClose === "function") {
+      if (ev.key === "Escape" && typeof onClose === "function") {
         ev.preventDefault();
         ev.stopPropagation();
         onClose();
@@ -1540,6 +1617,8 @@
     clean,
     stripStars,
     sleep,
+    pad2,
+    nonEmpty,
     isPlainObject,
     escapeHtml,
     escapeAttr,
@@ -1547,6 +1626,8 @@
     stableHash,
     csvRow,
     downloadBlob,
+    toBase64Utf8,
+    EXT_UI,
     modalA11y,
     manilaClock,
     formatManilaDateTime,
@@ -1554,11 +1635,9 @@
     normalizeDayToken,
     resolveBuilding,
     parseScheduleSlots,
-    summarizeSlots,
     normalizeSavedSchedule,
     normalizeDeadline,
     normalizeDeadlines,
-    normalizeCourseTitle,
     matchCourseTitle,
     courseTermRank,
     SUBJECT_CODE_RE,
@@ -1567,19 +1646,17 @@
   };
 
   root.AdduCompanion.CatalogLoader = {
-    ENDPOINT: CATALOG_ENDPOINT,
-    BUNDLED_PATH: CATALOG_ENDPOINT,
+    WORKER_BASE: CATALOG_WORKER_BASE,
+    WORKER_MESSAGE,
+    WORKER_TIMEOUT_MS,
     load: loadCatalog,
-    refresh: () => loadCatalog({ force: true }),
     getVersion: catalogVersion,
-    getMeta: () => Storage.get(CATALOG_META_STORAGE_KEY, { etag: null, lastChecked: 0 }),
   };
+
+  root.AdduCompanion.SisSearch = { search: searchSisSubjects };
 
   root.AdduCompanion.ExtensionTheme = {
     THEMES,
-    ALIASES: THEME_ALIASES,
-    DEFAULT_THEME,
-    STORAGE_KEY: THEME_STORAGE_KEY,
     init: initExtensionTheme,
     setTheme: setExtensionTheme,
     getTheme: () => activeExtTheme,

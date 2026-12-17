@@ -81,7 +81,7 @@
     return /balance|amount/.test(label) ? "finance" : null;
   }
 
-  const EXTENSION_UI = "#addu-tf-panel, .addu-tf-modal-backdrop";
+  const EXTENSION_UI = Utils.EXT_UI;
 
   const DAIGLER_RULES = [
     ["identity", ".usermenu .usertext, .usermenu .userbutton"],

@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { Storage, Utils, CatalogLoader } = window.AdduCompanion;
+  const { Storage, Utils, CatalogLoader, SisSearch } = window.AdduCompanion;
   const { clean, stripStars, sleep } = Utils;
 
   const CACHE_KEY = "addu_active_schedule";
@@ -194,6 +194,7 @@
     copy.querySelectorAll(injected).forEach((el) => el.remove());
     return clean(copy.textContent);
   }
+
   function findScheduleTargets() {
     const targets = [];
     const alignTables = new Map();
@@ -542,18 +543,55 @@
     } catch {}
   }
 
-  function resolveForTarget(item, ctx) {
-    if (!ctx.catalogOfferings.length) return catalogUnavailable(item);
-
+  // Edge case: when the catalog has no confirmed instructor for a class, ask SIS directly
+  // (the same /search_subjects lookup the catalog is verified against) before settling on TBA.
+  function liveOfferings(item, ctx) {
     const subjKey = normSubject(item.subject);
-    const pool = ctx.catalogOfferings.filter((o) => normSubject(o.subject) === subjKey);
+    if (!subjKey || typeof SisSearch?.search !== "function") return Promise.resolve([]);
 
-    return resolveInstructor(pool, {
+    const cacheKey = `${subjKey}|${clean(item.classCode)}`;
+    if (!ctx.live.has(cacheKey)) {
+      ctx.onLive?.(item);
+      ctx.live.set(
+        cacheKey,
+        (async () => {
+          for (const query of [clean(item.subject), clean(item.classCode)]) {
+            if (!query) continue;
+            try {
+              const rows = (await SisSearch.search(query)).filter((row) => normSubject(row.subject) === subjKey);
+              if (rows.length) return rows;
+            } catch (err) {
+              console.debug("[AdDU TeacherFinder] Live SIS lookup failed for", query, err);
+            }
+          }
+          return [];
+        })()
+      );
+    }
+    return ctx.live.get(cacheKey);
+  }
+
+  async function resolveForTarget(item, ctx) {
+    const wanted = {
       subject: item.subject,
       classCode: item.classCode,
       schedule: item.schedule,
       section: ctx.meta.section,
-    });
+    };
+    const subjKey = normSubject(item.subject);
+    const fromCatalog = ctx.catalogOfferings.length
+      ? resolveInstructor(
+          ctx.catalogOfferings.filter((o) => normSubject(o.subject) === subjKey),
+          wanted
+        )
+      : catalogUnavailable(item);
+    if (fromCatalog.status === "confirmed") return fromCatalog;
+
+    const liveRows = await liveOfferings(item, ctx);
+    if (!liveRows.length) return fromCatalog;
+
+    const live = resolveInstructor(liveRows, wanted);
+    return live.status === "confirmed" || !ctx.catalogOfferings.length ? live : fromCatalog;
   }
 
   const catalogUnavailable = (item) => ({
@@ -617,11 +655,12 @@
     try {
       const catalog = await CatalogLoader.load();
       const catalogOfferings = Array.isArray(catalog?.offerings) ? catalog.offerings : [];
-      const ctx = { meta, catalogOfferings };
+      const ctx = { meta, catalogOfferings, live: new Map(), onLive: null };
       const paced = !prefersReducedMotion();
 
       for (let i = 0; i < targets.length; i++) {
         const item = targets[i];
+        ctx.onLive = (it) => onProgress?.(i, targets.length, `Verifying ${it.subject} on SIS…`);
         onProgress?.(i, targets.length, `Checking ${item.subject}…`);
         renderScanning(item);
         keepRowVisible(item.row);
@@ -707,8 +746,6 @@
     restoreSaved,
     matchClass,
     classifyBlockType,
-    resolveInstructor,
-    scheduleKey,
     isScanning: () => Boolean(scanInFlight),
   };
 })();

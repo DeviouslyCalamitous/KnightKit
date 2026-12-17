@@ -495,12 +495,9 @@ body.addu-tf-privacy-active :is(.usermenu .userbutton, .usermenu .usertext, .use
 #addu-tf-panel .addu-dg-tool {
   display: flex;
   align-items: center;
-  gap: 10px;
   width: 100%;
   margin: 0;
-  padding: 8px 10px;
   border: 1px solid var(--ext-border);
-  border-radius: 8px;
   background: var(--ext-surface);
   color: var(--ext-text);
   text-align: left;
@@ -517,23 +514,11 @@ body.addu-tf-privacy-active :is(.usermenu .userbutton, .usermenu .usertext, .use
   box-shadow: inset 3px 0 0 var(--ext-highlight);
 }
 
-.addu-dg-tool-icon {
-  flex-shrink: 0;
-  width: 22px;
-  text-align: center;
-  font-size: 15px;
-}
-
 .addu-dg-tool-copy {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-
-.addu-dg-tool-title {
-  font-size: 12px;
-  font-weight: 700;
 }
 
 .addu-dg-tool-desc,
@@ -545,7 +530,6 @@ body.addu-tf-privacy-active :is(.usermenu .userbutton, .usermenu .usertext, .use
 }
 
 .addu-dg-tool-state {
-  font-size: 10px;
   font-weight: 800;
   text-transform: uppercase;
   color: var(--ext-muted);
@@ -590,10 +574,6 @@ body.addu-tf-privacy-active :is(.usermenu .userbutton, .usermenu .usertext, .use
 .addu-dg-modal :is(button, select, input, a, iframe):focus-visible {
   outline: 2px solid var(--ext-highlight);
   outline-offset: 2px;
-}
-
-.addu-tf-modal-backdrop {
-  z-index: var(--ext-z-modal, 99999);
 }
 
 .addu-tf-modal.addu-dg-modal {

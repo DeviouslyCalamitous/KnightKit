@@ -2,7 +2,7 @@
   "use strict";
 
   const { Utils, Storage } = window.AdduCompanion;
-  const { clean } = Utils;
+  const { clean, EXT_UI } = Utils;
 
   const KEY_COURSE_MAP = "addu_daigler_course_map";
   const KEY_COURSE_LINKS = "addu_course_links";
@@ -18,7 +18,6 @@
   const MAX_DEADLINES = 100;
   const OBSERVER_DEBOUNCE_MS = 350;
 
-  const EXT_UI = "#addu-tf-panel, .addu-tf-modal-backdrop";
   const CARD_SELECTOR =
     ".dashboard-card, .course-card, .course-listitem, .course-summaryitem, li[data-course-id]";
   const COURSE_LINK_SELECTOR = 'a[href*="/course/view.php?id="]';
@@ -473,20 +472,15 @@
   }
 
   async function fetchUpcomingEvents() {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
     try {
       const res = await fetch(`${location.origin}/calendar/view.php?view=upcoming`, {
-        method: "GET",
         credentials: "include",
-        signal: ctrl.signal,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!res.ok || /\/login\//.test(res.url)) return null;
       return scrapeUpcomingPage(new DOMParser().parseFromString(await res.text(), "text/html"));
     } catch {
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   }
 

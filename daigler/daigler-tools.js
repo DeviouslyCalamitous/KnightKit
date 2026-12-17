@@ -2,9 +2,7 @@
   "use strict";
 
   const { Utils, Storage, ExtensionTheme } = window.AdduCompanion;
-  const { clean, escapeHtml: esc, escapeAttr: escAttr } = Utils;
-
-  const EXT_UI = "#addu-tf-panel, .addu-tf-modal-backdrop";
+  const { clean, escapeHtml: esc, escapeAttr: escAttr, EXT_UI } = Utils;
 
   const SWEEP_SELECTOR =
     "div, section, ul, li, nav, header, footer, aside, article, form, table, thead, tbody, tr, th, td, span.userinitials, button.btn, a.nav-link";
@@ -158,7 +156,7 @@
     const body = document.body;
 
     if (valid === "light") {
-      body.classList.remove("addu-daigler-dark", "addu-daigler-themed");
+      body.classList.remove("addu-daigler-dark");
       delete body.dataset.adduDgTheme;
       stopSweeper();
       document.querySelectorAll("[data-addu-dark-fixed], [data-addu-dark-text-fixed]").forEach((el) => {
@@ -169,7 +167,7 @@
     }
 
     lastDarkTheme = valid;
-    body.classList.add("addu-daigler-dark", "addu-daigler-themed");
+    body.classList.add("addu-daigler-dark");
     body.dataset.adduDgTheme = valid;
     protectQrCodes(body);
 

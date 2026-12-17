@@ -2,7 +2,7 @@
   "use strict";
 
   const { Storage, Utils, ExtensionTheme } = window.AdduCompanion;
-  const { clean, escapeHtml: esc, escapeAttr: escAttr } = Utils;
+  const { clean, escapeHtml: esc, escapeAttr: escAttr, nonEmpty, pad2 } = Utils;
 
   const GRID_DAYS = [
     { code: "M", name: "Monday", short: "MON" },
@@ -142,8 +142,6 @@
 
   // OKLCH hue angles, evenly spaced and ordered so consecutive courses are far apart.
   const COURSE_HUES = [255, 39, 147, 327, 75, 183, 3, 291, 111, 219];
-
-  const nonEmpty = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => clean(v)));
 
   function expandSessions(classes) {
     const sessions = [];
@@ -762,8 +760,6 @@
   const DAY_INDEX = { Su: 0, M: 1, T: 2, W: 3, Th: 4, F: 5, Sa: 6 };
   const utf8 = new TextEncoder();
 
-  const pad2 = (n) => String(n).padStart(2, "0");
-
   function icsUtc(ms) {
     const d = new Date(ms);
     return (
@@ -1303,9 +1299,5 @@
     updatePreview();
   }
 
-  window.AdduCompanion.Visualizer = {
-    openModal,
-    expandSessions,
-    buildIcsContent,
-  };
+  window.AdduCompanion.Visualizer = { openModal };
 })();

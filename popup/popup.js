@@ -13,7 +13,7 @@
     return;
   }
 
-  const { clean, escapeHtml: esc, escapeAttr: escAttr } = Utils;
+  const { clean, escapeHtml: esc, escapeAttr: escAttr, pad2 } = Utils;
 
   const SCHEDULE_KEY = "addu_active_schedule";
   const DEADLINES_KEY = "addu_deadlines";
@@ -65,8 +65,6 @@
       localStorage.setItem(THEME_CACHE_KEY, theme);
     } catch {}
   });
-
-  const pad2 = (n) => String(n).padStart(2, "0");
 
   function formatCountdown(totalSec) {
     const s = Math.max(0, Math.floor(totalSec));

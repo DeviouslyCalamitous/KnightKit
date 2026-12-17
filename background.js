@@ -3,7 +3,7 @@ importScripts("shared/storage.js");
 (() => {
   "use strict";
 
-  const { Storage, Utils } = self.AdduCompanion;
+  const { Storage, Utils, CatalogLoader } = self.AdduCompanion;
   const { clean } = Utils;
 
   const ALARM_CLASS = "addu_class_check";
@@ -182,6 +182,37 @@ importScripts("shared/storage.js");
     } catch (err) {
       console.warn("[AdDU BG] notification click failed:", err);
     }
+  });
+
+  const WORKER_ORIGIN = new URL(CatalogLoader.WORKER_BASE).origin;
+  const WORKER_HEADERS = new Set(["x-challenge-token", "x-challenge-proof", "if-none-match"]);
+  const SIS_PAGE_RE = /^https:\/\/sis\.addu\.edu\.ph\//;
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type !== CatalogLoader.WORKER_MESSAGE) return false;
+    if (sender.id !== chrome.runtime.id || !SIS_PAGE_RE.test(sender.url || "")) return false;
+
+    (async () => {
+      try {
+        const url = new URL(String(message.url));
+        if (url.origin !== WORKER_ORIGIN) throw new Error("Blocked request.");
+
+        const headers = {};
+        for (const [name, value] of Object.entries(message.headers || {})) {
+          if (WORKER_HEADERS.has(name.toLowerCase())) headers[name] = String(value);
+        }
+
+        const res = await fetch(url.href, { headers, signal: AbortSignal.timeout(CatalogLoader.WORKER_TIMEOUT_MS) });
+        sendResponse({
+          status: res.status,
+          etag: res.headers.get("ETag") || "",
+          text: res.status === 304 ? "" : await res.text(),
+        });
+      } catch (err) {
+        sendResponse({ error: String(err?.message ?? err) });
+      }
+    })();
+    return true;
   });
 
   ensureAlarms();

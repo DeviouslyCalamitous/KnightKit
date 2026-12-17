@@ -12,7 +12,7 @@
   const { clean, escapeHtml: esc, escapeAttr: escAttr } = Utils;
 
   const STATE_KEY = "addu_qpi_sim_state";
-  const STATE_VERSION = 2;
+  const STATE_VERSION = 3;
   const FETCH_TIMEOUT_MS = 10000;
   const PROBE_BATCH = 3;
   const MAX_PROBE_URLS = 8;
@@ -72,6 +72,10 @@
   const SY_RE_G = /\b20\d{2}\s*-\s*20\d{2}\b/g;
   const SECTION_YEAR_RE = /\b[A-Za-z]{2,10}\s*([1-5])\s*-\s*[A-Za-z0-9]{1,3}\b/;
   const SUBJECT_CODE_RE = Utils.SUBJECT_CODE_RE;
+  const CODE_LIKE_HEADING_RE =
+    /^(?!(?:sem|semester|yr|year|sy|term|summer|midyear|intersession)\b)[A-Z]{2,8}\s*-?\s*\d{1,4}[A-Z]?\b/i;
+  const CURRICULUM_PATH = "/curriculum";
+  const CURRICULUM_PAGE_RE = /curricul|prospectus|evaluation|checklist/i;
 
   const META_FIELDS = ["idNo", "cardNo", "name", "year", "semester", "schoolYear", "section"];
   const LABEL_FIELDS = new Map([
@@ -104,7 +108,15 @@
   }
 
   function normalizeLetterGrade(raw) {
-    const g = clean(raw).replace(/\*+/g, "").toUpperCase();
+    const g = clean(raw)
+      .replace(/\*+/g, "")
+      .replace(/\uFF0B/g, "+")
+      .toUpperCase()
+      .replace(/^(?:FINAL\s+)?GRADE\s*:?\s*/, "")
+      .replace(/\s*[(\[].*$/, "")
+      .replace(/\s+\+/g, "+")
+      .replace(/[.,;:]+$/, "")
+      .trim();
     return VALID_GRADES.has(g) ? g : "";
   }
 
@@ -250,8 +262,7 @@
     };
   }
 
-  function isSemesterBeforeCurrent(sem) {
-    const current = activeCurrentTerm;
+  function isSemesterBeforeCurrent(sem, current = activeCurrentTerm) {
     if (!sem || !current) return false;
     const card = parseSemesterHeadingChronology(sem.title);
 
@@ -273,22 +284,36 @@
     );
   }
 
-  function isSemesterLocked(sem) {
+  function isSemesterOfficial(sem) {
     if (!sem || !Array.isArray(sem.subjects) || !sem.subjects.length) return false;
     if (isSemesterBeforeCurrent(sem)) return true;
-    const qpiSubjects = sem.subjects.filter((s) => s.isQpi);
-    return (qpiSubjects.length ? qpiSubjects : sem.subjects).every((s) => Boolean(s.originalGrade));
+    const counted = sem.subjects.filter((s) => !isDefaultNonQpi(s.code));
+    return (counted.length ? counted : sem.subjects).every((s) => Boolean(s.originalGrade));
   }
 
-  const isSubjectLocked = (sem, subj) => isSemesterLocked(sem) || Boolean(subj.originalGrade);
+  const isSemesterUnlocked = (sem) => sem?.unlocked === true && isSemesterOfficial(sem);
+
+  const isSemesterLocked = (sem) => isSemesterOfficial(sem) && sem.unlocked !== true;
+
+  const isSubjectLocked = (sem, subj) =>
+    !isSemesterUnlocked(sem) && (isSemesterOfficial(sem) || Boolean(subj.originalGrade));
+
+  const hasSimulatedEdits = (sem) => sem.subjects.some((s) => s.grade !== (s.originalGrade || ""));
+
+  function restoreOfficialGrades(sem) {
+    sem.enabled = true;
+    for (const subj of sem.subjects) subj.grade = subj.originalGrade || "";
+  }
 
   function enforceSisLockState(semesters) {
     if (!Array.isArray(semesters)) return;
     for (const sem of semesters) {
-      const semLocked = isSemesterLocked(sem);
-      if (semLocked) sem.enabled = true;
+      const official = isSemesterOfficial(sem);
+      if (!official) sem.unlocked = false;
+      if (official && sem.unlocked === true) continue;
+      if (official) sem.enabled = true;
       for (const subj of sem.subjects || []) {
-        if (semLocked || subj.originalGrade) subj.grade = subj.originalGrade || "";
+        if (official || subj.originalGrade) subj.grade = subj.originalGrade || "";
       }
     }
   }
@@ -348,7 +373,7 @@
       units,
       isQpi: raw.qpiOverride === true && typeof raw.isQpi === "boolean" ? raw.isQpi : !isDefaultNonQpi(code),
       qpiOverride: raw.qpiOverride === true,
-      grade: originalGrade || normalizeLetterGrade(raw.grade),
+      grade: raw.grade === undefined ? originalGrade : normalizeLetterGrade(raw.grade),
       originalGrade,
     };
   }
@@ -360,13 +385,19 @@
       if (!sem || !Array.isArray(sem.subjects)) continue;
       const subjects = sem.subjects.map(sanitizeSubject).filter(Boolean);
       if (!subjects.length) continue;
-      out.push({ title: clean(sem.title) || "Semester", enabled: sem.enabled !== false, subjects });
+      out.push({
+        title: clean(sem.title) || "Semester",
+        enabled: sem.enabled !== false,
+        unlocked: sem.unlocked === true,
+        subjects,
+      });
     }
     return out;
   }
 
   function mergeSemesterPair(prev, inc, keepTitle) {
     const prevByCode = new Map((prev?.subjects || []).map((s) => [s.code, s]));
+    const keepEdits = prev?.unlocked === true;
     const seen = new Set();
 
     const subjects = inc.subjects.map((s) => {
@@ -376,6 +407,7 @@
 
       const originalGrade = s.originalGrade || old.originalGrade || "";
       const keepOverride = old.qpiOverride === true;
+      const edited = keepEdits && old.grade !== (old.originalGrade || "");
       return {
         code: s.code,
         title: s.title && s.title !== s.code ? s.title : old.title,
@@ -383,7 +415,7 @@
         isQpi: keepOverride ? old.isQpi : s.isQpi,
         qpiOverride: keepOverride,
         originalGrade,
-        grade: originalGrade || old.grade || s.grade || "",
+        grade: edited ? old.grade : originalGrade || old.grade || s.grade || "",
       };
     });
 
@@ -394,6 +426,7 @@
     return {
       title: keepTitle && prev ? prev.title : inc.title,
       enabled: prev ? prev.enabled : true,
+      unlocked: prev ? prev.unlocked === true : false,
       subjects,
     };
   }
@@ -496,7 +529,7 @@
 
     if (!text || text.length > 85) return null;
     if (/\b(total units|cumulative qpi|sem qpi|social formation)\b/i.test(text)) return null;
-    if (/^[A-Z]{2,8}\s*-?\s*\d{1,4}[A-Z]?\b/i.test(text)) return null;
+    if (CODE_LIKE_HEADING_RE.test(text)) return null;
 
     const yearMatch = text.match(YEAR_HEADING_RE);
     const semMatch = text.match(SEM_HEADING_RE);
@@ -586,9 +619,132 @@
     };
   }
 
+  function cellText(cell) {
+    const text = clean(cell.textContent);
+    if (text) return text;
+    const field = cell.querySelector(
+      "input:not([type='hidden']):not([type='checkbox']):not([type='radio']), textarea"
+    );
+    return field ? clean(field.value) : "";
+  }
+
+  function toUnitValue(text) {
+    if (!/^\d+(?:\.\d+)?$/.test(text)) return 0;
+    const num = parseFloat(text);
+    return num > 0 && num <= 12 ? num : 0;
+  }
+
+  function detectHeaderColumns(cells) {
+    const cols = { width: cells.length, title: -1, units: -1, unitsTotal: -1, grade: -1 };
+    let gradeScore = -1;
+    let hits = 0;
+
+    cells.forEach((text, i) => {
+      const t = text
+        .toLowerCase()
+        .replace(/[^a-z0-9 ]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!t || t.length > 40) return;
+
+      if (/\b(?:descriptive title|description|title|course name|subject name)\b/.test(t)) {
+        if (cols.title < 0) {
+          cols.title = i;
+          hits++;
+        }
+      } else if (/\b(?:grade|rating)\b/.test(t)) {
+        const score = /\bfinal\b/.test(t) ? 2 : /\b(?:mid|midterm|prelim|tentative|equivalent|equiv)\b/.test(t) ? 0 : 1;
+        if (score > gradeScore) {
+          if (cols.grade < 0) hits++;
+          cols.grade = i;
+          gradeScore = score;
+        }
+      } else if (/\b(?:units?|credits?)\b/.test(t)) {
+        if (/\btotal\b/.test(t)) {
+          if (cols.unitsTotal < 0) {
+            cols.unitsTotal = i;
+            hits++;
+          }
+        } else if (!/\b(?:lec|lab|lecture|laboratory)\b/.test(t) && cols.units < 0) {
+          cols.units = i;
+          hits++;
+        }
+      }
+    });
+
+    return hits >= 2 && (cols.grade >= 0 || cols.units >= 0 || cols.unitsTotal >= 0) ? cols : null;
+  }
+
+  function guessRowFields(node, cells, codeIdx) {
+    let title = "";
+    const unitCandidates = [];
+    let grade = "";
+
+    for (let i = codeIdx + 1; i < cells.length; i++) {
+      const val = cells[i];
+      if (!val) continue;
+
+      const maybeGrade = normalizeLetterGrade(val);
+      if (maybeGrade) {
+        grade = maybeGrade;
+        continue;
+      }
+
+      if (/^\d+(?:\.\d+)?$/.test(val)) {
+        const num = parseFloat(val);
+        if (num > 0 && num <= 12) unitCandidates.push(num);
+        continue;
+      }
+
+      if (
+        !title &&
+        val.length >= 3 &&
+        !/^(passed|failed|taken|enrolled|credited|yes|no|n\/a|none|inc|wp|w)$/i.test(val)
+      ) {
+        title = val;
+      }
+    }
+
+    if (!grade) {
+      for (const badge of node.querySelectorAll("span, strong, b, td")) {
+        const bText = clean(badge.textContent);
+        if (bText.length > 4) continue;
+        const g = normalizeLetterGrade(bText);
+        if (g) {
+          grade = g;
+          break;
+        }
+      }
+    }
+
+    let units = 0;
+    if (unitCandidates.length === 1) {
+      units = unitCandidates[0];
+    } else if (unitCandidates.length >= 2) {
+      units =
+        unitCandidates.length >= 3 && Math.abs(unitCandidates[0] + unitCandidates[1] - unitCandidates[2]) < 0.01
+          ? unitCandidates[2]
+          : unitCandidates[unitCandidates.length - 1];
+    }
+
+    return { title, units, grade };
+  }
+
+  function applyMappedColumns(cols, cells, codeIdx, guess) {
+    const pick = (idx) => (idx >= 0 && idx !== codeIdx && idx < cells.length ? cells[idx] : "");
+    const unitCol = cols.unitsTotal >= 0 ? cols.unitsTotal : cols.units;
+    const mappedTitle = pick(cols.title);
+    return {
+      title: mappedTitle.length >= 3 ? mappedTitle : guess.title,
+      units: toUnitValue(pick(unitCol)) || guess.units,
+      grade: cols.grade >= 0 ? normalizeLetterGrade(pick(cols.grade)) : guess.grade,
+    };
+  }
+
   function parseCurriculumDocument(doc) {
     const semMap = new Map();
     const seenSubjectKeys = new Set();
+    const tableCols = new WeakMap();
     let currentSemTitle = null;
     let lastYearLabel = "";
 
@@ -617,7 +773,7 @@
         continue;
       }
 
-      const cells = Array.from(node.querySelectorAll("th, td")).map((c) => clean(c.textContent));
+      const cells = Array.from(node.querySelectorAll("th, td")).map(cellText);
       const nonEmptyCells = cells.filter(Boolean);
       if (!nonEmptyCells.length) continue;
 
@@ -633,6 +789,13 @@
       }
 
       if (codeIdx === -1) {
+        const header = detectHeaderColumns(cells);
+        if (header) {
+          const table = node.closest("table");
+          if (table) tableCols.set(table, header);
+          continue;
+        }
+
         const candidates = [nonEmptyCells.slice(0, 2).join(" "), nonEmptyCells[0], nonEmptyCells.join(" ")];
         for (const cand of candidates) {
           if (cand && applyHeadingCandidate(cand)) break;
@@ -645,56 +808,10 @@
         if (prefixText) applyHeadingCandidate(prefixText);
       }
 
-      let title = "";
-      const unitCandidates = [];
-      let grade = "";
-
-      for (let i = codeIdx + 1; i < cells.length; i++) {
-        const val = cells[i];
-        if (!val) continue;
-
-        const maybeGrade = normalizeLetterGrade(val);
-        if (maybeGrade) {
-          grade = maybeGrade;
-          continue;
-        }
-
-        if (/^\d+(?:\.\d+)?$/.test(val)) {
-          const num = parseFloat(val);
-          if (num > 0 && num <= 12) unitCandidates.push(num);
-          continue;
-        }
-
-        if (
-          !title &&
-          val.length >= 3 &&
-          !/^(passed|failed|taken|enrolled|credited|yes|no|n\/a|none|inc|wp|w)$/i.test(val)
-        ) {
-          title = val;
-        }
-      }
-
-      if (!grade) {
-        for (const badge of node.querySelectorAll("span, strong, b, td")) {
-          const bText = clean(badge.textContent);
-          if (bText.length > 4) continue;
-          const g = normalizeLetterGrade(bText);
-          if (g) {
-            grade = g;
-            break;
-          }
-        }
-      }
-
-      let units = 0;
-      if (unitCandidates.length === 1) {
-        units = unitCandidates[0];
-      } else if (unitCandidates.length >= 2) {
-        units =
-          unitCandidates.length >= 3 && Math.abs(unitCandidates[0] + unitCandidates[1] - unitCandidates[2]) < 0.01
-            ? unitCandidates[2]
-            : unitCandidates[unitCandidates.length - 1];
-      }
+      const cols = tableCols.get(node.closest("table"));
+      const mapped = cols && cols.width === cells.length ? cols : null;
+      const guess = guessRowFields(node, cells, codeIdx);
+      const { title, units, grade } = mapped ? applyMappedColumns(mapped, cells, codeIdx, guess) : guess;
 
       if (units <= 0) continue;
 
@@ -707,7 +824,7 @@
         code,
         title: title || code,
         units,
-        isQpi: !isDefaultNonQpi(code, title || code),
+        isQpi: !isDefaultNonQpi(code),
         grade,
         originalGrade: grade,
       });
@@ -733,10 +850,10 @@
     return x.href.replace(/\/+$/, "");
   }
 
-  function toSafeProbeUrl(href, label = "", base = location.href) {
+  function toSafeProbeUrl(href, label = "") {
     let u;
     try {
-      u = new URL(href, base);
+      u = new URL(href);
     } catch {
       return null;
     }
@@ -753,6 +870,14 @@
     const seen = new Set([normalizeUrlKey(new URL(location.href))]);
     const urls = [];
 
+    const direct = new URL(CURRICULUM_PATH, location.origin);
+    const directKey = normalizeUrlKey(direct);
+    if (!seen.has(directKey)) {
+      seen.add(directKey);
+      urls.push(direct.href);
+    }
+
+    const linked = [];
     for (const a of document.querySelectorAll("a[href]")) {
       if (a.closest(OWN_UI_SELECTOR)) continue;
       if (/^(?:javascript|mailto|tel|data):/i.test(a.getAttribute("href") || "")) continue;
@@ -763,15 +888,22 @@
       const key = normalizeUrlKey(u);
       if (seen.has(key)) continue;
       seen.add(key);
-      urls.push(u.href.split("#")[0]);
+
+      const hint = `${u.pathname} ${label}`;
+      linked.push({
+        href: u.href.split("#")[0],
+        rank: CURRICULUM_PAGE_RE.test(hint) ? 0 : /grade/i.test(hint) ? 1 : 2,
+        order: linked.length,
+      });
     }
 
-    return urls.slice(0, MAX_PROBE_URLS);
+    linked.sort((a, b) => a.rank - b.rank || a.order - b.order);
+    return [...urls, ...linked.map((l) => l.href)].slice(0, MAX_PROBE_URLS);
   }
 
-  async function fetchHtml(url, { signal, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  async function fetchHtml(url, { signal } = {}) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
     const onOuterAbort = () => ctrl.abort();
     if (signal?.aborted) ctrl.abort();
     signal?.addEventListener("abort", onOuterAbort, { once: true });
@@ -819,10 +951,30 @@
 
   const countSubjects = (semesters) => semesters.reduce((sum, s) => sum + s.subjects.length, 0);
 
+  const countOfficialGrades = (semesters) =>
+    semesters.reduce((sum, s) => sum + s.subjects.filter((x) => x.originalGrade).length, 0);
+
   async function collectFromSis({ signal } = {}) {
     let bestCurriculum = [];
+    let bestRank = 0;
+    let sawCurriculum = false;
     let studentMeta = { studentId: "", currentTerm: null };
     const gradeLookupByCode = new Map();
+
+    const pathOf = (hint) => {
+      try {
+        return new URL(hint, location.href).pathname;
+      } catch {
+        return String(hint || "");
+      }
+    };
+
+    const rankSource = (hint, parsed) => {
+      const path = pathOf(hint);
+      if (/^\/curriculum\/?$/i.test(path)) return 4;
+      if (CURRICULUM_PAGE_RE.test(path)) return 3;
+      return parsed.length > 1 ? 2 : 1;
+    };
 
     const absorbDoc = (doc, sourceHint = "", isLive = false) => {
       studentMeta = mergeStudentMeta(studentMeta, extractStudentMeta(doc, isLive));
@@ -831,18 +983,24 @@
 
       for (const sem of parsed) {
         for (const subj of sem.subjects) {
-          if (subj.grade) gradeLookupByCode.set(subj.code, subj.grade);
+          if (!subj.grade) continue;
+          if (!gradeLookupByCode.has(subj.code)) gradeLookupByCode.set(subj.code, new Set());
+          gradeLookupByCode.get(subj.code).add(subj.grade);
         }
       }
 
-      const totalParsedSubjects = countSubjects(parsed);
-      const bestTotalSubjects = countSubjects(bestCurriculum);
+      const rank = rankSource(sourceHint, parsed);
+      if (rank >= 3) sawCurriculum = true;
 
-      const isMultiSem = parsed.length > 1 || /curriculum|prospectus|evaluation/i.test(sourceHint);
-      if (isMultiSem && (parsed.length > bestCurriculum.length || totalParsedSubjects > bestTotalSubjects)) {
+      const better =
+        !bestCurriculum.length ||
+        rank > bestRank ||
+        (rank === bestRank &&
+          rank >= 2 &&
+          (parsed.length > bestCurriculum.length || countSubjects(parsed) > countSubjects(bestCurriculum)));
+      if (better) {
         bestCurriculum = parsed;
-      } else if (!bestCurriculum.length && totalParsedSubjects > bestTotalSubjects) {
-        bestCurriculum = parsed;
+        bestRank = rank;
       }
     };
 
@@ -861,12 +1019,13 @@
 
     if (bestCurriculum.length && gradeLookupByCode.size > 0) {
       for (const sem of bestCurriculum) {
+        if (studentMeta.currentTerm && !isSemesterBeforeCurrent(sem, studentMeta.currentTerm)) continue;
         for (const subj of sem.subjects) {
-          if (!subj.grade && gradeLookupByCode.has(subj.code)) {
-            const g = gradeLookupByCode.get(subj.code);
-            subj.grade = g;
-            subj.originalGrade = g;
-          }
+          const known = gradeLookupByCode.get(subj.code);
+          if (subj.grade || !known || known.size !== 1) continue;
+          const [g] = known;
+          subj.grade = g;
+          subj.originalGrade = g;
         }
       }
     }
@@ -905,7 +1064,7 @@
                   code,
                   title,
                   units: Utils.toNumber(c.units, 0) || 3,
-                  isQpi: !isDefaultNonQpi(code, title),
+                  isQpi: !isDefaultNonQpi(code),
                   grade: "",
                   originalGrade: "",
                 };
@@ -916,7 +1075,7 @@
       }
     }
 
-    return { semesters: bestCurriculum, usedFallback, studentMeta };
+    return { semesters: bestCurriculum, usedFallback, studentMeta, sawCurriculum };
   }
 
   function computeStats(semesters) {
@@ -1141,6 +1300,9 @@
             <span class="addu-qpi-sem-metric">Units: <strong data-sem-units>0/0</strong></span>
             <span class="addu-qpi-sem-standing" data-sem-standing>No grades</span>
           </div>
+          <button type="button" class="addu-tf-btn addu-tf-btn--xs addu-qpi-lock-btn" data-sem-lock-toggle="${sIdx}" aria-label="${escAttr(
+      `Unlock ${sem.title} to simulate grades`
+    )}" hidden>🔓 Unlock</button>
           <button type="button" class="addu-tf-btn addu-qpi-collapse" data-sem-collapse="${sIdx}" aria-label="${escAttr(`Show or hide courses in ${sem.title}`)}">▾</button>
         </div>
 
@@ -1188,14 +1350,14 @@
     overlay.id = "addu-qpi-modal";
     overlay.className = "addu-tf-modal-backdrop";
     overlay.innerHTML = `
-      <style>#addu-qpi-modal [hidden] { display: none !important; }</style>
       <div class="addu-tf-modal addu-tf-modal--wide addu-qpi-shell" role="dialog" aria-modal="true" aria-labelledby="addu-qpi-title" aria-describedby="addu-qpi-desc">
         <div class="addu-tf-modal-header">
           <div class="addu-qpi-header-copy">
             <h3 id="addu-qpi-title">QPI &amp; Honors</h3>
-            <p id="addu-qpi-desc">Try grades and see where you land. DL 3.40 · PL 3.70. Passed terms are locked.</p>
+            <p id="addu-qpi-desc">Try grades and see where you land. DL 3.40 · PL 3.70. Passed terms stay locked to official SIS grades until you unlock them.</p>
           </div>
           <div class="addu-qpi-toolbar-right">
+            <button type="button" id="addu-qpi-sync" class="addu-tf-btn" title="Re-read your recorded grades from SIS">Sync SIS</button>
             <button type="button" id="addu-qpi-close" class="addu-tf-close-btn" aria-label="Close">✕</button>
           </div>
         </div>
@@ -1251,6 +1413,7 @@
             <button type="button" id="addu-qpi-enable-all" class="addu-tf-btn">Enable all</button>
             <button type="button" id="addu-qpi-disable-all" class="addu-tf-btn" title="Turn off unlocked semesters">Disable unlocked</button>
             <button type="button" id="addu-qpi-reset-all" class="addu-tf-btn" title="Clear simulated grades">Reset unlocked</button>
+            <button type="button" id="addu-qpi-lock-all" class="addu-tf-btn" title="Lock every passed term and restore its official SIS grades" hidden>Lock passed terms</button>
           </div>
           <div id="addu-qpi-semesters"></div>
         </div>
@@ -1268,6 +1431,8 @@
     const contentEl = $("#addu-qpi-content");
     const semsEl = $("#addu-qpi-semesters");
     const bulkBtns = ["#addu-qpi-enable-all", "#addu-qpi-disable-all", "#addu-qpi-reset-all"].map($);
+    const syncBtn = $("#addu-qpi-sync");
+    const lockAllBtn = $("#addu-qpi-lock-all");
     const statEls = {
       cum: $('[data-stat="cum"]'),
       graded: $('[data-stat="graded"]'),
@@ -1351,7 +1516,7 @@
 
       if (active && overlay.contains(active)) {
         const attr = [...active.attributes].find((a) =>
-          /^data-(?:sem-toggle|sem-collapse|grade-sel|toggle-qpi|sem-fill-dl|sem-fill-pl|sem-reset)$/.test(a.name)
+          /^data-(?:sem-toggle|sem-collapse|sem-lock-toggle|grade-sel|toggle-qpi|sem-fill-dl|sem-fill-pl|sem-reset)$/.test(a.name)
         );
         if (attr) selector = `[${attr.name}="${attr.value}"]`;
         else if (active.id) selector = `#${CSS.escape(active.id)}`;
@@ -1376,6 +1541,8 @@
       bulkBtns.forEach((btn) => {
         btn.disabled = !has;
       });
+      syncBtn.disabled = busy;
+      setText(syncBtn, syncing ? "Syncing…" : "Sync SIS");
     }
 
     function updateSummary(stats) {
@@ -1480,15 +1647,37 @@
         if (!card) return;
 
         const st = stats.semStats[sIdx];
+        const official = isSemesterOfficial(sem);
         const locked = isSemesterLocked(sem);
+        const unlockedPast = official && !locked;
 
         setClass(card, "is-disabled", !sem.enabled);
         setClass(card, "is-locked", locked);
+        setClass(card, "is-unlocked", unlockedPast);
 
         const toggle = card.querySelector("[data-sem-toggle]");
         if (toggle.checked !== sem.enabled) toggle.checked = sem.enabled;
         toggle.disabled = locked;
-        setHidden(card.querySelector("[data-sem-lock]"), !locked);
+
+        const badge = card.querySelector("[data-sem-lock]");
+        setHidden(badge, !official);
+        setText(badge, locked ? "SIS locked" : "Unlocked · simulating");
+        setClass(badge, "is-unlocked", unlockedPast);
+        badge.title = locked
+          ? "Locked to official SIS grades. Unlock this term to try changes."
+          : "Changes here are a simulation. Lock the term to restore its official SIS grades.";
+
+        const lockBtn = card.querySelector("[data-sem-lock-toggle]");
+        setHidden(lockBtn, !official);
+        setClass(lockBtn, "is-unlocked", unlockedPast);
+        if (lockBtn.dataset.armed !== "1") setText(lockBtn, locked ? "🔓 Unlock" : "🔒 Lock");
+        lockBtn.setAttribute(
+          "aria-label",
+          locked ? `Unlock ${sem.title} to simulate grades` : `Lock ${sem.title} and restore official SIS grades`
+        );
+        lockBtn.title = locked
+          ? "Unlock to simulate grades. Official SIS grades are always kept."
+          : "Lock and restore official SIS grades";
         // Completed terms start collapsed. This is view state only and is not saved.
         const open = ui.open[sem.title] ?? !locked;
         setClass(card, "is-collapsed", !open);
@@ -1518,20 +1707,26 @@
 
           setClass(row, "is-locked", subjLocked);
           setClass(row, "is-fail", isFailGrade(subj.grade));
+          setClass(row, "is-edited", !subjLocked && Boolean(subj.originalGrade) && subj.grade !== subj.originalGrade);
 
           const pill = row.querySelector("[data-toggle-qpi]");
           setText(pill, `${fmtUnits(subj.units)}u ${subj.isQpi ? "QPI" : "Non-QPI"}`);
           setClass(pill, "is-qpi", subj.isQpi);
           setClass(pill, "is-nonqpi", !subj.isQpi);
           pill.setAttribute("aria-pressed", subj.isQpi ? "true" : "false");
-          pill.title = `Counts as ${subj.isQpi ? "QPI" : "Non-QPI"}. Click to switch to ${
-            subj.isQpi ? "Non-QPI" : "QPI"
-          }.`;
+          pill.disabled = locked;
+          pill.title = locked
+            ? "Locked. Unlock this term to change how this course counts."
+            : `Counts as ${subj.isQpi ? "QPI" : "Non-QPI"}. Click to switch to ${subj.isQpi ? "Non-QPI" : "QPI"}.`;
 
           const sel = row.querySelector("[data-grade-sel]");
           if (sel.value !== subj.grade) sel.value = subj.grade;
           sel.disabled = subjLocked;
-          sel.title = subjLocked ? "Locked (official SIS grade)" : "Simulated grade";
+          sel.title = subjLocked
+            ? "Locked (official SIS grade)"
+            : subj.originalGrade
+              ? `Simulated grade. Official SIS grade: ${subj.originalGrade}`
+              : "Simulated grade";
         });
       });
     }
@@ -1545,6 +1740,7 @@
       updateTargets(stats);
       updateHonor(stats);
       updateSemesters(stats);
+      setHidden(lockAllBtn, !semesters.some(isSemesterUnlocked));
     }
 
     function renderStructure() {
@@ -1629,9 +1825,9 @@
       } else if (btn.dataset.toggleQpi !== undefined) {
         const [sIdx, jIdx] = btn.dataset.toggleQpi.split(":").map(Number);
         const subj = semesters[sIdx]?.subjects[jIdx];
-        if (!subj) return;
+        if (!subj || isSemesterLocked(semesters[sIdx])) return;
         subj.isQpi = !subj.isQpi;
-        subj.qpiOverride = subj.isQpi !== !isDefaultNonQpi(subj.code, subj.title);
+        subj.qpiOverride = subj.isQpi !== !isDefaultNonQpi(subj.code);
         scheduleSave();
         updateLive();
       } else if (btn.dataset.semFillDl !== undefined) {
@@ -1644,6 +1840,27 @@
         for (const subj of sem.subjects) subj.grade = subj.originalGrade || "";
         scheduleSave();
         updateLive();
+      } else if (btn.dataset.semLockToggle !== undefined) {
+        const sem = semesters[parseInt(btn.dataset.semLockToggle, 10)];
+        if (!sem || !isSemesterOfficial(sem)) return;
+
+        if (sem.unlocked !== true) {
+          sem.unlocked = true;
+          ui.open[sem.title] = true;
+          scheduleSave();
+          updateLive();
+          return;
+        }
+
+        const relock = () => {
+          sem.unlocked = false;
+          restoreOfficialGrades(sem);
+          delete ui.open[sem.title];
+          scheduleSave();
+          updateLive();
+        };
+        if (hasSimulatedEdits(sem)) armConfirm(btn, "🔒 Lock", relock);
+        else relock();
       }
     });
 
@@ -1698,11 +1915,34 @@
         updateLive();
       });
 
+    lockAllBtn.onclick = () => {
+      const relockAll = () => {
+        semesters.forEach((s) => {
+          if (!isSemesterUnlocked(s)) return;
+          s.unlocked = false;
+          restoreOfficialGrades(s);
+          delete ui.open[s.title];
+        });
+        scheduleSave();
+        updateLive();
+      };
+      if (semesters.some((s) => isSemesterUnlocked(s) && hasSimulatedEdits(s))) {
+        armConfirm(lockAllBtn, "Lock passed terms", relockAll);
+      } else {
+        relockAll();
+      }
+    };
+
+    syncBtn.onclick = () => {
+      refreshFromSis();
+    };
+
     async function refreshFromSis() {
       if (syncing || closed) return;
       syncing = true;
       syncAbort = new AbortController();
       setText(loadingLabel, "Syncing from SIS…");
+      setStatus("");
       syncVisibility();
 
       try {
@@ -1744,8 +1984,12 @@
 
         if (!result.semesters.length) {
           if (semesters.length) {
+            enforceSisLockState(semesters);
+            preserveUi(renderStructure);
             setStatus("Couldn't read SIS. Showing your saved simulation.", "warn");
             scheduleSave();
+          } else {
+            setStatus("Couldn't read any grades from SIS. Open your Curriculum page, then try Sync SIS again.", "warn");
           }
           return;
         }
@@ -1760,6 +2004,17 @@
         if (sameShape) updateLive();
         else preserveUi(renderStructure);
         await flushSave();
+
+        const officialCount = countOfficialGrades(result.semesters);
+        if (result.usedFallback) {
+          setStatus("Couldn't read your curriculum from SIS. Showing the current enrolled term only.", "warn");
+        } else if (!result.sawCurriculum) {
+          setStatus("Couldn't load the SIS curriculum page. Showing what could be read from other pages.", "warn");
+        } else if (!officialCount) {
+          setStatus("Read your SIS curriculum, but no recorded grades were found on it.", "warn");
+        } else {
+          setStatus(`Synced with SIS · ${officialCount} recorded grade${officialCount === 1 ? "" : "s"} loaded.`);
+        }
       } catch (err) {
         console.warn("[AdDU QPI] SIS sync failed:", err);
         if (!closed) setStatus(`Sync failed: ${err?.message || err}. Saved data kept.`, "err");
